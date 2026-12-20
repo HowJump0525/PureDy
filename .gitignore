@@ -1,0 +1,22 @@
+# Runtime data, local cookies, settings, logs & SQLite DB
+data/
+downloads/
+
+# Build artifacts & standalone EXE (upload via GitHub Releases instead)
+build/
+dist/
+*.egg-info/
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.env
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
