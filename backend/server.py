@@ -18,6 +18,8 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import httpx
 
+from .bilibili.client import BILI_HEADERS, fetch_bilibili_item
+from .bilibili.extractor import resolve_bili_link
 from .config import BUNDLE_ROOT, load_settings, public_settings, save_settings
 from .douyin.client import (
     CDN_HEADERS,
@@ -27,15 +29,18 @@ from .douyin.client import (
     normalize_item,
     normalize_ytdlp,
 )
-from .douyin.extractor import extract_urls, resolve_link
+from .douyin.extractor import resolve_link
 from .downloader import DownloadManager, EventHub
+from .ffmpeg_util import find_ffmpeg
+from .providers import detect_platform, extract_mixed_links
 from .storage import Storage
 
 FRONTEND_DIR = BUNDLE_ROOT / "frontend"
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.1.0"
 
 # Strict allowlist for media preview proxy to prevent SSRF
 ALLOWED_PROXY_SUFFIXES = (
+    # Douyin / ByteDance
     ".douyinvod.com",
     ".douyinpic.com",
     ".bytedance.com",
@@ -48,7 +53,23 @@ ALLOWED_PROXY_SUFFIXES = (
     ".douyin.com",
     ".iesdouyin.com",
     ".amemv.com",
+    # Bilibili
+    ".bilivideo.com",
+    ".bilivideo.cn",
+    ".bilibili.com",
+    ".hdslb.com",
+    ".biliapi.net",
+    ".akamaized.net",
 )
+
+BILI_HOST_SUFFIXES = (".bilivideo.com", ".bilivideo.cn", ".bilibili.com", ".hdslb.com", ".biliapi.net", ".akamaized.net")
+
+
+def _proxy_headers_for_url(url: str) -> dict[str, str]:
+    host = (urlparse(url).hostname or "").lower()
+    if any(host == suf.lstrip(".") or host.endswith(suf) for suf in BILI_HOST_SUFFIXES):
+        return dict(BILI_HEADERS)
+    return dict(CDN_HEADERS)
 
 mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("application/javascript", ".mjs")
@@ -115,47 +136,62 @@ class AppContext:
             follow_redirects=True,
         )
 
-    def parse_single(self, raw_input: str) -> dict[str, Any]:
+    def parse_single(self, raw_input: str, page: int | None = None) -> dict[str, Any]:
         settings = load_settings()
-        user_cookie = settings.get("douyinCookie") or ""
-        proxy_url = settings.get("proxyUrl") or ""
+        platform = detect_platform(raw_input)
+        if not platform:
+            raise ValueError("未识别到有效的抖音或 B 站链接 / 作品 ID / BV 号")
 
         with self.get_http_client(timeout=18.0) as client:
-            resolved = resolve_link(raw_input, client)
-
-            item_dict: dict[str, Any] | None = None
-            raw_item, kind, err_msg = fetch_share_item(
-                client,
-                resolved.aweme_id,
-                hint_type=resolved.hint_type,
-                user_cookie=user_cookie,
-            )
-
-            web_detail: dict[str, Any] | None = None
-            if user_cookie.strip():
-                web_detail = fetch_web_detail_with_cookie(client, resolved.aweme_id, user_cookie)
-                if not raw_item and web_detail:
-                    raw_item = web_detail
-
-            if raw_item:
-                engine = "iesdouyin_ssr+cookie" if web_detail else "iesdouyin_ssr"
-                share_url = f"https://www.douyin.com/{'note' if kind == 'note' else 'video'}/{resolved.aweme_id}"
-                item_dict = normalize_item(
+            if platform == "bilibili":
+                bili_cookie = settings.get("bilibiliCookie") or ""
+                resolved = resolve_bili_link(raw_input, client)
+                target_page = page if (page and page >= 1) else resolved.page
+                item_dict = fetch_bilibili_item(
                     client,
-                    raw_item,
-                    share_url=share_url,
-                    web_detail=web_detail,
-                    engine=engine,
+                    bvid=resolved.bvid,
+                    aid=resolved.aid,
+                    page=target_page,
+                    user_cookie=bili_cookie,
                 )
-            elif settings.get("useYtDlpFallback", True):
-                yt_info = fetch_with_ytdlp(resolved.aweme_id, proxy_url=proxy_url)
-                if yt_info:
-                    share_url = f"https://www.douyin.com/video/{resolved.aweme_id}"
-                    item_dict = normalize_ytdlp(yt_info, share_url, resolved.aweme_id)
+            else:
+                user_cookie = settings.get("douyinCookie") or ""
+                proxy_url = settings.get("proxyUrl") or ""
+                resolved = resolve_link(raw_input, client)
 
-            if not item_dict:
-                detail = err_msg or "解析失败，请确认链接有效且作品未被删除或设为私密"
-                raise RuntimeError(f"{detail}（可在设置中填入抖音 Cookie 增强解析成功率）")
+                item_dict = None
+                raw_item, kind, err_msg = fetch_share_item(
+                    client,
+                    resolved.aweme_id,
+                    hint_type=resolved.hint_type,
+                    user_cookie=user_cookie,
+                )
+
+                web_detail: dict[str, Any] | None = None
+                if user_cookie.strip():
+                    web_detail = fetch_web_detail_with_cookie(client, resolved.aweme_id, user_cookie)
+                    if not raw_item and web_detail:
+                        raw_item = web_detail
+
+                if raw_item:
+                    engine = "iesdouyin_ssr+cookie" if web_detail else "iesdouyin_ssr"
+                    share_url = f"https://www.douyin.com/{'note' if kind == 'note' else 'video'}/{resolved.aweme_id}"
+                    item_dict = normalize_item(
+                        client,
+                        raw_item,
+                        share_url=share_url,
+                        web_detail=web_detail,
+                        engine=engine,
+                    )
+                elif settings.get("useYtDlpFallback", True):
+                    yt_info = fetch_with_ytdlp(resolved.aweme_id, proxy_url=proxy_url)
+                    if yt_info:
+                        share_url = f"https://www.douyin.com/video/{resolved.aweme_id}"
+                        item_dict = normalize_ytdlp(yt_info, share_url, resolved.aweme_id)
+
+                if not item_dict:
+                    detail = err_msg or "解析失败，请确认链接有效且作品未被删除或设为私密"
+                    raise RuntimeError(f"{detail}（可在设置中填入抖音 Cookie 增强解析成功率）")
 
             with self._cache_lock:
                 self._parse_cache[item_dict["awemeId"]] = (time.time(), item_dict)
@@ -234,11 +270,15 @@ def make_handler(ctx: AppContext):
                         "appName": "PureDy",
                         "status": "ready",
                         "version": APP_VERSION,
+                        "platforms": ["douyin", "bilibili"],
                         "engines": {
                             "iesdouyinSsr": True,
+                            "bilibiliApi": True,
                             "mp4HeaderProbe": True,
+                            "ffmpeg": bool(find_ffmpeg()),
                             "ytDlp": bool(shutil.which("yt-dlp")),
                             "cookieConfigured": bool((settings.get("douyinCookie") or "").strip()),
+                            "bilibiliCookieConfigured": bool((settings.get("bilibiliCookie") or "").strip()),
                         },
                         "downloadDir": settings["downloadDir"],
                     }
@@ -264,7 +304,7 @@ def make_handler(ctx: AppContext):
                 self._send_ok(ctx.storage.list_history(query=q))
                 return
 
-            m_hist = re.fullmatch(r"/api/v1/history/(\d+)", path)
+            m_hist = re.fullmatch(r"/api/v1/history/([A-Za-z0-9_-]+)", path)
             if m_hist:
                 item = ctx.storage.get_history_item(m_hist.group(1))
                 if not item:
@@ -298,10 +338,12 @@ def make_handler(ctx: AppContext):
             if path == "/api/v1/parse":
                 raw_input = str(body.get("input") or body.get("url") or "").strip()
                 if not raw_input:
-                    self._send_error_json("请输入抖音分享链接、口令文案或作品 ID", 400, "EMPTY_INPUT")
+                    self._send_error_json("请输入抖音或 B 站链接、分享口令或 BV 号", 400, "EMPTY_INPUT")
                     return
+                page_raw = body.get("page")
+                page_num = int(page_raw) if str(page_raw or "").isdigit() and int(page_raw) >= 1 else None
                 try:
-                    data = ctx.parse_single(raw_input)
+                    data = ctx.parse_single(raw_input, page=page_num)
                     self._send_ok(data)
                 except ValueError as exc:
                     self._send_error_json(str(exc), 400, "INVALID_URL")
@@ -314,9 +356,9 @@ def make_handler(ctx: AppContext):
                 if isinstance(raw_urls, list) and raw_urls:
                     targets = [str(u).strip() for u in raw_urls if str(u).strip()]
                 else:
-                    targets = extract_urls(str(body.get("input") or ""))
+                    targets = [u for _, u in extract_mixed_links(str(body.get("input") or ""))]
                 if not targets:
-                    self._send_error_json("未在输入内容中识别到任何抖音链接", 400, "EMPTY_INPUT")
+                    self._send_error_json("未在输入内容中识别到任何抖音或 B 站链接", 400, "EMPTY_INPUT")
                     return
                 if len(targets) > 20:
                     targets = targets[:20]
@@ -384,11 +426,15 @@ def make_handler(ctx: AppContext):
                 try:
                     body = self._read_json()
                     patch = dict(body)
-                    # Preserve existing cookie if user did not explicitly edit/clear it
+                    # Preserve existing cookies if user did not explicitly edit/clear them
                     if patch.get("clearCookie"):
                         patch["douyinCookie"] = ""
                     elif "douyinCookie" in patch and not str(patch.get("douyinCookie") or "").strip():
                         patch.pop("douyinCookie", None)
+                    if patch.get("clearBilibiliCookie"):
+                        patch["bilibiliCookie"] = ""
+                    elif "bilibiliCookie" in patch and not str(patch.get("bilibiliCookie") or "").strip():
+                        patch.pop("bilibiliCookie", None)
                     saved = save_settings(patch)
                     self._send_ok(public_settings(saved))
                 except Exception as exc:
@@ -427,7 +473,7 @@ def make_handler(ctx: AppContext):
                 self._send_ok({"removed": count})
                 return
 
-            m_hist = re.fullmatch(r"/api/v1/history/(\d+)", path)
+            m_hist = re.fullmatch(r"/api/v1/history/([A-Za-z0-9_-]+)", path)
             if m_hist:
                 ok = ctx.storage.delete_history(m_hist.group(1))
                 self._send_ok({"deleted": ok})
@@ -510,7 +556,7 @@ def make_handler(ctx: AppContext):
                         label="无水印封面",
                         media_type="cover",
                         ext=ext,
-                        headers=CDN_HEADERS,
+                        headers=_proxy_headers_for_url(cover_url),
                         custom_dir=custom_dir,
                         subfolder_by_author=subfolder,
                     )
@@ -597,7 +643,7 @@ def make_handler(ctx: AppContext):
             if not url or not _is_allowed_media_url(url):
                 self._send_error_json("不支持的预览地址", 403, "FORBIDDEN_PROXY")
                 return
-            req_headers = dict(CDN_HEADERS)
+            req_headers = _proxy_headers_for_url(url)
             rng = self.headers.get("Range")
             if rng:
                 req_headers["Range"] = rng

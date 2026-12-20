@@ -61,7 +61,11 @@ async function request(path, options = {}) {
 
 export const api = {
   health: () => request("/api/v1/health"),
-  parse: (input) => request("/api/v1/parse", { method: "POST", body: JSON.stringify({ input }) }),
+  parse: (input, page = null) =>
+    request("/api/v1/parse", {
+      method: "POST",
+      body: JSON.stringify(page ? { input, page } : { input }),
+    }),
   parseBatch: (input) => request("/api/v1/parse/batch", { method: "POST", body: JSON.stringify({ input }) }),
   createDownloads: (payload) => request("/api/v1/downloads", { method: "POST", body: JSON.stringify(payload) }),
   listTasks: () => request("/api/v1/tasks"),

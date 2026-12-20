@@ -31,6 +31,7 @@ class Storage:
                 CREATE TABLE IF NOT EXISTS tasks (
                     id TEXT PRIMARY KEY,
                     aweme_id TEXT NOT NULL,
+                    platform TEXT NOT NULL DEFAULT 'douyin',
                     title TEXT NOT NULL,
                     author TEXT NOT NULL,
                     media_type TEXT NOT NULL,
@@ -61,6 +62,7 @@ class Storage:
 
                 CREATE TABLE IF NOT EXISTS history (
                     aweme_id TEXT PRIMARY KEY,
+                    platform TEXT NOT NULL DEFAULT 'douyin',
                     title TEXT NOT NULL,
                     author TEXT NOT NULL,
                     author_id TEXT NOT NULL DEFAULT '',
@@ -78,6 +80,12 @@ class Storage:
                 """
             )
             self._conn.commit()
+            # Safe auto-migration for pre-v1.1.0 databases
+            for table in ("tasks", "history"):
+                cols = {r[1] for r in self._conn.execute(f"PRAGMA table_info({table})").fetchall()}
+                if "platform" not in cols:
+                    self._conn.execute(f"ALTER TABLE {table} ADD COLUMN platform TEXT NOT NULL DEFAULT 'douyin'")
+            self._conn.commit()
             # Recover tasks interrupted by previous exit
             now_ms = int(time.time() * 1000)
             self._conn.execute(
@@ -85,7 +93,7 @@ class Storage:
                 UPDATE tasks
                 SET status = 'paused', speed_bps = 0, updated_at = ?,
                     error = CASE WHEN error = '' THEN '应用重启，已暂停等待继续' ELSE error END
-                WHERE status IN ('downloading', 'queued')
+                WHERE status IN ('downloading', 'queued', 'muxing')
                 """,
                 (now_ms,),
             )
@@ -97,6 +105,7 @@ class Storage:
         return {
             "id": row["id"],
             "awemeId": row["aweme_id"],
+            "platform": row["platform"] if "platform" in row.keys() and row["platform"] else "douyin",
             "title": row["title"],
             "author": row["author"],
             "mediaType": row["media_type"],
@@ -140,16 +149,17 @@ class Storage:
             self._conn.execute(
                 """
                 INSERT INTO tasks (
-                    id, aweme_id, title, author, media_type, quality_id, quality_label,
+                    id, aweme_id, platform, title, author, media_type, quality_id, quality_label,
                     is_lossless, codec, resolution, fps, bitrate_kbps,
                     source_url, cover_url, save_path, filename, status,
                     progress, downloaded_bytes, total_bytes, speed_bps,
                     sha256, error, headers_json, meta_json, created_at, updated_at, completed_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     task["id"],
                     task["awemeId"],
+                    task.get("platform", "douyin"),
                     task["title"],
                     task["author"],
                     task["mediaType"],
@@ -254,11 +264,12 @@ class Storage:
             self._conn.execute(
                 """
                 INSERT INTO history (
-                    aweme_id, title, author, author_id, media_type, cover_url,
+                    aweme_id, platform, title, author, author_id, media_type, cover_url,
                     share_url, duration_ms, best_quality, best_resolution,
                     best_size, best_is_lossless, payload_json, parsed_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(aweme_id) DO UPDATE SET
+                    platform=excluded.platform,
                     title=excluded.title,
                     author=excluded.author,
                     cover_url=excluded.cover_url,
@@ -273,6 +284,7 @@ class Storage:
                 """,
                 (
                     item["awemeId"],
+                    item.get("platform", "douyin"),
                     item.get("title", ""),
                     author_obj.get("nickname", ""),
                     author_obj.get("uniqueId") or author_obj.get("uid", ""),
@@ -310,6 +322,7 @@ class Storage:
             return [
                 {
                     "awemeId": r["aweme_id"],
+                    "platform": r["platform"] if "platform" in r.keys() and r["platform"] else "douyin",
                     "title": r["title"],
                     "author": r["author"],
                     "authorId": r["author_id"],

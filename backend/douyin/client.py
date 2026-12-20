@@ -553,6 +553,8 @@ def normalize_item(
 
     return {
         "awemeId": aweme_id,
+        "platform": "douyin",
+        "platformLabel": "抖音",
         "title": desc,
         "shareUrl": share_url,
         "mediaType": media_type,
@@ -646,6 +648,8 @@ def normalize_ytdlp(info: dict[str, Any], share_url: str, aweme_id: str) -> dict
     best = streams[0] if streams else None
     return {
         "awemeId": str(info.get("id") or aweme_id),
+        "platform": "douyin",
+        "platformLabel": "抖音",
         "title": info.get("title") or info.get("description") or f"抖音作品_{aweme_id}",
         "shareUrl": share_url,
         "mediaType": "video",

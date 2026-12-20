@@ -1,15 +1,17 @@
-# 澄影 PureDy · 抖音无损原画下载器
+# 澄影 PureDy · 抖音 / B 站无损原画下载器
 
-克制、零广告、字节级无损直出的抖音视频 / 图集 / 实况图下载器。前后端采用统一 REST API v1 + SSE 实时事件流契约，默认同源一键启动，也支持前后端独立分离部署。
+克制、零广告、字节级无损直出的 **抖音 & B 站** 视频 / 多 P / 图集 / 实况图下载器。统一智能识别输入框自动区分平台，前后端采用 REST API v1 + SSE 实时事件流契约，默认同源一键启动，也支持独立单文件 EXE 与前后端分离部署。
 
 ## 核心特点
 
-- **真正无损原画母版**：主力解析自动探测 `aweme.snssdk.com/aweme/v1/play/?ratio=default` —— 直接命中字节跳动 TOS **未转码原始母版路径 (`tos-cn-v-*`)**，保留原始分辨率（如 2K / 1080P）、原始帧率（如 60fps）、原始码率与 AAC 音轨，全程无水印、零二次重编码。
-  - 在本机实测同一条视频时，普通 `ratio=1080p` 转码流仅 **8.65 MB / 514 kbps**，而本工具直连的原画母版流高达 **109.41 MB / 6505 kbps (2558×1436)** —— 码率相差 **12.6 倍**。
-- **零依赖 MP4 Box 元数据探测器**：通过两次轻量化 HTTP Range 字节请求（无需安装 `ffprobe` / `ffmpeg`），直接解析 MP4 `moov` / `tkhd` / `mdhd` / `stsd` / `stsz` 原子，精准展示每档流的真实分辨率、编码（H.264 / HEVC / AV1）、帧率、码率、音轨与精确文件大小。
-- **多策略解析回退**：`ttwid` 自动注册 → `iesdouyin` SSR `_ROUTER_DATA`（免 Cookie 主力） → 可选抖音 Web Cookie 增强 `bit_rate` 表 → 可选本地 `yt-dlp` 兜底。
-- **高可靠下载引擎**：多线程并发队列、`.part` 断点续传、原子重命名、MP4 / 图片魔数校验（防误存错误页面）、可选 SHA-256 哈希校验、SSE 实时进度与剩余时间估算。
-- **完整媒体类型**：单条/批量（最多 20 条）解析、口令文本自动提取链接、视频（原画母版 / 1080P 高兼容 / 720P）、图集原图（支持多选与灯箱预览）、实况图 LivePhoto 视频轨、无水印封面与原声音频。
+- **抖音真正无损原画母版**：自动探测 `aweme.snssdk.com/aweme/v1/play/?ratio=default`，直接命中字节 TOS **未转码原始母版路径 (`tos-cn-v-*`)**，保留原始分辨率（最高 4K）、帧率与高码率，全程无水印、零二次重编码。
+- **B 站 DASH 无损合流 & 免登录 1080P**：
+  - 自动识别 `bilibili.com/video/BV...`、`av...`、`b23.tv` 短链与裸 BV/av 号，支持 **多 P 选集** 与 **一键下载全部分 P**。
+  - **免登录即可提取 1080P DASH 高码率流**（通过 `try_look=1` + 最高音质音轨），内嵌 `ffmpeg` 通过 `-c copy -movflags +faststart` **流复制无损合流**为单个 MP4，零二次压缩。
+  - 在设置中填入 B 站 Cookie（含 `SESSDATA`）后，自动切换 WBI 签名接口解锁 `1080P+`、`1080P60`、`4K`、`8K`、`HDR`、`杜比视界` 与 `Hi-Res FLAC` 无损音轨。
+- **零依赖 MP4 Box 元数据探测**：无需额外安装 `ffprobe`，轻量化 Range 请求解析抖音 MP4 `moov` 原子，精确展示每档流分辨率、编码（H.264 / HEVC / AV1）、帧率、码率、音轨与文件大小。
+- **高可靠下载引擎**：多线程并发队列、`.part` 断点续传（含 DASH 分段续传）、原子重命名、魔数校验、可选 SHA-256 校验、SSE 实时进度与剩余时间估算。
+- **统一极简双主题 UI**：单输入框智能识别抖音与 B 站、支持混贴批量解析、共用队列/历史/设置；已修复容器 `box-sizing` 与首页纵向留白，常规窗口尺寸下无多余横/纵滚动条。
 
 ## 设计与开源参考
 
@@ -87,23 +89,24 @@ python run.py --host 0.0.0.0 --port 8765 --no-browser --no-tray
 
 ```text
 ├── dist/
-│   └── PureDy.exe          # 独立免安装 Windows 可执行程序（含前端与证书）
+│   └── PureDy.exe          # 独立免安装 Windows 可执行程序（含前端、证书与 ffmpeg）
 ├── puredy.spec             # PyInstaller 打包配置
 ├── build_exe.bat           # 一键重新构建 EXE 脚本
 ├── assets/
 │   └── puredy.ico          # 多分辨率单色应用图标
 ├── run.py                  # 统一启动入口（单实例、托盘、应用窗口）
 ├── start.bat               # Windows 源码一键启动脚本
-├── requirements.txt        # 依赖清单（仅 httpx）
+├── requirements.txt        # 依赖清单（httpx + imageio-ffmpeg）
 ├── backend/
-│   ├── config.py           # 设置读写与 Cookie 脱敏
-│   ├── storage.py          # SQLite 任务与历史持久化
+│   ├── config.py           # 设置读写与双平台 Cookie 脱敏
+│   ├── storage.py          # SQLite 任务与历史持久化（自动迁移）
+│   ├── providers.py        # 统一平台识别与混合批量提取
+│   ├── ffmpeg_util.py      # 无损流复制合流工具（-c copy）
 │   ├── mp4_probe.py        # 零依赖 MP4 Box 元数据探测（Range）
-│   ├── downloader.py       # 并发无损直下引擎 + 断点续传 + SSE 广播
-│   ├── server.py           # REST API v1 + Range 预览代理 + 静态托管
-│   └── douyin/
-│       ├── extractor.py    # 分享口令提取与短链解析
-│       └── client.py       # ttwid + SSR + Cookie 增强 + yt-dlp 兜底
+│   ├── downloader.py       # 并发直下 + DASH 分段续传合流 + SSE 广播
+│   ├── server.py           # REST API v1 + 双平台 Range 代理 + 静态托管
+│   ├── douyin/             # 抖音解析器（ttwid + SSR + Cookie + yt-dlp）
+│   └── bilibili/           # B 站解析器（WBI + try_look DASH + 多P + durl）
 └── frontend/
     ├── index.html          # 语义化 HTML5 结构
     ├── css/tokens.css      # 深浅双主题设计令牌

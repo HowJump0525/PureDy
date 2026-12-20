@@ -23,6 +23,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "downloadCover": False,
     "downloadAudio": False,
     "douyinCookie": "",
+    "bilibiliCookie": "",
     "useYtDlpFallback": True,
     "verifySha256": False,
     "proxyUrl": "",
@@ -97,19 +98,24 @@ def save_settings(patch: dict[str, Any]) -> dict[str, Any]:
         return current
 
 
+def _mask_cookie(raw_cookie: str) -> tuple[bool, str]:
+    cleaned = (raw_cookie or "").strip()
+    if not cleaned:
+        return False, ""
+    preview = (
+        cleaned[:18] + "…" + cleaned[-8:]
+        if len(cleaned) > 32
+        else f"已配置（长度 {len(cleaned)}）"
+    )
+    return True, preview
+
+
 def public_settings(settings: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Return settings safe for frontend display (mask sensitive cookie)."""
+    """Return settings safe for frontend display (mask sensitive cookies)."""
     s = dict(settings or load_settings())
-    raw_cookie = s.get("douyinCookie") or ""
-    s["hasCookie"] = bool(raw_cookie.strip())
-    if raw_cookie.strip():
-        s["douyinCookiePreview"] = (
-            raw_cookie[:18] + "…" + raw_cookie[-8:]
-            if len(raw_cookie) > 32
-            else "已配置（长度 %d）" % len(raw_cookie)
-        )
-    else:
-        s["douyinCookiePreview"] = ""
-    # Never echo raw cookie back unless explicitly needed; frontend tracks cookieConfigured.
+    s["hasCookie"], s["douyinCookiePreview"] = _mask_cookie(s.get("douyinCookie") or "")
+    s["hasBilibiliCookie"], s["bilibiliCookiePreview"] = _mask_cookie(s.get("bilibiliCookie") or "")
+    # Never echo raw cookies back; frontend tracks *CookieConfigured flags.
     s["douyinCookie"] = ""
+    s["bilibiliCookie"] = ""
     return s

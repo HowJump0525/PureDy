@@ -6,10 +6,14 @@ datas = [
     ("assets", "assets"),
 ]
 datas += collect_data_files("certifi")
+datas += collect_data_files("imageio_ffmpeg")
+
+binaries = []
 
 hiddenimports = [
     "pystray._win32",
     "certifi",
+    "imageio_ffmpeg",
     "httpx",
     "httpcore",
     "h11",
@@ -22,7 +26,7 @@ hiddenimports += collect_submodules("backend")
 a = Analysis(
     ["run.py"],
     pathex=["."],
-    binaries=[],
+    binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],

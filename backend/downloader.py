@@ -15,6 +15,7 @@ import httpx
 
 from .config import load_settings
 from .douyin.client import CDN_HEADERS
+from .ffmpeg_util import mux_lossless_mp4
 from .storage import Storage
 
 INVALID_CHARS = re.compile(r'[\\/:*?"<>|\r\n\t]+')
@@ -166,6 +167,7 @@ class DownloadManager:
             {
                 "id": task_id,
                 "awemeId": item["awemeId"],
+                "platform": item.get("platform", "douyin"),
                 "title": item["title"],
                 "author": item["author"]["nickname"],
                 "mediaType": "video",
@@ -183,7 +185,14 @@ class DownloadManager:
                 "status": "queued",
                 "totalBytes": int(stream.get("sizeBytes") or 0),
                 "_headers": stream.get("headers") or CDN_HEADERS,
-                "_meta": {"fallbackUrl": stream.get("fallbackUrl") or "", "ext": stream.get("ext") or "mp4"},
+                "_meta": {
+                    "fallbackUrl": stream.get("fallbackUrl") or "",
+                    "ext": stream.get("ext") or "mp4",
+                    "isDash": bool(stream.get("isDash")),
+                    "audioUrl": stream.get("audioUrl") or "",
+                    "audioFallbackUrl": stream.get("audioFallbackUrl") or "",
+                    "audioExt": stream.get("audioExt") or "m4a",
+                },
             }
         )
         self._emit_task(task)
@@ -221,6 +230,7 @@ class DownloadManager:
             {
                 "id": task_id,
                 "awemeId": item["awemeId"],
+                "platform": item.get("platform", "douyin"),
                 "title": item["title"],
                 "author": item["author"]["nickname"],
                 "mediaType": media_type,
@@ -276,12 +286,18 @@ class DownloadManager:
         with self._lock:
             if task_id in self._active:
                 self._signals[task_id] = "cancel"
-        part = Path(internal["savePath"] + ".part") if internal.get("savePath") else None
-        if part and part.exists() and task_id not in self._active:
-            try:
-                part.unlink()
-            except OSError:
-                pass
+        if internal.get("savePath") and task_id not in self._active:
+            p = Path(internal["savePath"])
+            for cand in (
+                p.with_name(p.name + ".part"),
+                p.with_name(p.stem + ".video.m4s.part"),
+                p.with_name(p.stem + ".audio.m4s.part"),
+            ):
+                if cand.exists():
+                    try:
+                        cand.unlink()
+                    except OSError:
+                        pass
         task = self.storage.update_task(task_id, status="cancelled", speedBps=0)
         self._emit_task(task)
         return task
@@ -314,128 +330,211 @@ class DownloadManager:
             settings = load_settings()
             target = Path(internal["savePath"])
             target.parent.mkdir(parents=True, exist_ok=True)
-            part = target.with_name(target.name + ".part")
-            existing = part.stat().st_size if part.exists() else 0
-
-            headers = dict(internal.get("_headers") or CDN_HEADERS)
-            if existing > 0:
-                headers["Range"] = f"bytes={existing}-"
-
+            meta = internal.get("_meta") or {}
+            is_dash = bool(meta.get("isDash") and meta.get("audioUrl"))
             proxy = settings.get("proxyUrl") or None
             timeout = httpx.Timeout(connect=15.0, read=60.0, write=30.0, pool=15.0)
             url = internal["sourceUrl"]
-            fallback_url = (internal.get("_meta") or {}).get("fallbackUrl") or ""
-            ext = (internal.get("_meta") or {}).get("ext") or target.suffix.lstrip(".") or "mp4"
+            fallback_url = meta.get("fallbackUrl") or ""
+            ext = meta.get("ext") or target.suffix.lstrip(".") or "mp4"
+            req_headers_base = dict(internal.get("_headers") or CDN_HEADERS)
 
-            task = self.storage.update_task(
-                task_id, status="downloading", downloadedBytes=existing, error=""
-            )
-            self._emit_task(task)
+            def download_file_stream(
+                dest_part: Path,
+                primary_url: str,
+                backup_url: str,
+                base_offset_bytes: int,
+                known_total_ref: list[int],
+                compute_hash: bool = False,
+            ) -> tuple[str, int, Any]:
+                local_existing = dest_part.stat().st_size if dest_part.exists() else 0
+                local_done = local_existing
+                local_hasher = hashlib.sha256() if (compute_hash and local_existing == 0) else None
 
-            downloaded = existing
-            total = int(internal.get("totalBytes") or 0)
-            hasher = hashlib.sha256() if (settings.get("verifySha256") and existing == 0) else None
+                def attempt(target_url: str, resume_from: int) -> str:
+                    nonlocal local_done, local_hasher
+                    req_h = dict(req_headers_base)
+                    if resume_from > 0:
+                        req_h["Range"] = f"bytes={resume_from}-"
+                    with httpx.Client(timeout=timeout, proxy=proxy, follow_redirects=True) as client:
+                        with client.stream("GET", target_url, headers=req_h) as resp:
+                            if resp.status_code == 416 and dest_part.exists() and resume_from > 0:
+                                return "done"
+                            if resp.status_code not in (200, 206):
+                                raise RuntimeError(f"CDN 返回 HTTP {resp.status_code}")
 
-            def attempt_stream(target_url: str, resume_from: int) -> str:
-                nonlocal downloaded, total, hasher
-                req_h = dict(internal.get("_headers") or CDN_HEADERS)
-                if resume_from > 0:
-                    req_h["Range"] = f"bytes={resume_from}-"
-                with httpx.Client(timeout=timeout, proxy=proxy, follow_redirects=True) as client:
-                    with client.stream("GET", target_url, headers=req_h) as resp:
-                        if resp.status_code == 416 and part.exists() and total > 0 and resume_from >= total:
-                            return "done"
-                        if resp.status_code not in (200, 206):
-                            raise RuntimeError(f"CDN 返回 HTTP {resp.status_code}")
+                            if resp.status_code == 200:
+                                local_done = 0
+                                mode = "wb"
+                                local_hasher = hashlib.sha256() if compute_hash else None
+                                cl = resp.headers.get("content-length", "")
+                                if cl.isdigit() and not is_dash:
+                                    known_total_ref[0] = int(cl)
+                                elif cl.isdigit() and is_dash:
+                                    known_total_ref[1] = int(cl)
+                            else:
+                                mode = "ab"
+                                cr = resp.headers.get("content-range", "")
+                                if "/" in cr:
+                                    tail = cr.rsplit("/", 1)[-1].strip()
+                                    if tail.isdigit():
+                                        if not is_dash:
+                                            known_total_ref[0] = int(tail)
+                                        else:
+                                            known_total_ref[1] = int(tail)
 
-                        if resp.status_code == 200:
-                            # Server ignored Range, restart clean
-                            resume_from = 0
-                            downloaded = 0
-                            mode = "wb"
-                            hasher = hashlib.sha256() if settings.get("verifySha256") else None
-                            cl = resp.headers.get("content-length", "")
-                            if cl.isdigit():
-                                total = int(cl)
-                        else:
-                            mode = "ab"
-                            cr = resp.headers.get("content-range", "")
-                            if "/" in cr:
-                                tail = cr.rsplit("/", 1)[-1].strip()
-                                if tail.isdigit():
-                                    total = int(tail)
+                            last_emit = time.monotonic()
+                            last_bytes = local_done
+                            speed_ema = 0.0
 
-                        last_emit = time.monotonic()
-                        last_bytes = downloaded
-                        speed_ema = 0.0
+                            with dest_part.open(mode) as fh:
+                                for chunk in resp.iter_bytes(chunk_size=262144):
+                                    with self._lock:
+                                        sig = self._signals.get(task_id)
+                                    if sig == "pause":
+                                        return "paused"
+                                    if sig == "cancel":
+                                        return "cancelled"
+                                    if not chunk:
+                                        continue
+                                    fh.write(chunk)
+                                    if local_hasher is not None:
+                                        local_hasher.update(chunk)
+                                    local_done += len(chunk)
 
-                        with part.open(mode) as fh:
-                            for chunk in resp.iter_bytes(chunk_size=262144):
-                                with self._lock:
-                                    sig = self._signals.get(task_id)
-                                if sig == "pause":
-                                    return "paused"
-                                if sig == "cancel":
-                                    return "cancelled"
-                                if not chunk:
-                                    continue
-                                fh.write(chunk)
-                                if hasher is not None:
-                                    hasher.update(chunk)
-                                downloaded += len(chunk)
+                                    now = time.monotonic()
+                                    dt = now - last_emit
+                                    if dt >= 0.25:
+                                        inst = (local_done - last_bytes) / dt
+                                        speed_ema = inst if speed_ema == 0 else (speed_ema * 0.65 + inst * 0.35)
+                                        agg_done = base_offset_bytes + local_done
+                                        agg_total = max(known_total_ref[0], agg_done)
+                                        pct = (agg_done / agg_total * 100.0) if agg_total > 0 else 0.0
+                                        upd = self.storage.update_task(
+                                            task_id,
+                                            status="downloading",
+                                            progress=min(99.5 if is_dash else 99.9, pct),
+                                            downloadedBytes=agg_done,
+                                            totalBytes=agg_total,
+                                            speedBps=int(speed_ema),
+                                        )
+                                        self._emit_task(upd)
+                                        last_emit = now
+                                        last_bytes = local_done
+                    return "done"
 
-                                now = time.monotonic()
-                                dt = now - last_emit
-                                if dt >= 0.25:
-                                    inst = (downloaded - last_bytes) / dt
-                                    speed_ema = inst if speed_ema == 0 else (speed_ema * 0.65 + inst * 0.35)
-                                    pct = (downloaded / total * 100.0) if total > 0 else 0.0
-                                    upd = self.storage.update_task(
-                                        task_id,
-                                        status="downloading",
-                                        progress=min(99.9, pct),
-                                        downloadedBytes=downloaded,
-                                        totalBytes=total,
-                                        speedBps=int(speed_ema),
-                                    )
-                                    self._emit_task(upd)
-                                    last_emit = now
-                                    last_bytes = downloaded
-                return "done"
+                try:
+                    out = attempt(primary_url, local_existing)
+                except Exception as first_err:
+                    if backup_url and backup_url != primary_url:
+                        out = attempt(backup_url, dest_part.stat().st_size if dest_part.exists() else 0)
+                    else:
+                        raise first_err
+                return out, local_done, local_hasher
 
-            try:
-                outcome = attempt_stream(url, existing)
-            except Exception as first_err:
-                if fallback_url and fallback_url != url:
-                    outcome = attempt_stream(fallback_url, part.stat().st_size if part.exists() else 0)
-                else:
-                    raise first_err
+            total_ref = [int(internal.get("totalBytes") or 0), 0]
+            hasher = None
 
-            if outcome == "paused":
-                pct = (downloaded / total * 100.0) if total > 0 else 0.0
+            if is_dash:
+                audio_url = str(meta.get("audioUrl") or "")
+                audio_backup = str(meta.get("audioFallbackUrl") or "")
+                v_part = target.with_name(f"{target.stem}.video.m4s.part")
+                a_part = target.with_name(f"{target.stem}.audio.m4s.part")
+                v_done_flag = target.with_name(f"{target.stem}.video.m4s.ok")
+
+                v_existing = v_part.stat().st_size if v_part.exists() else 0
+                a_existing = a_part.stat().st_size if a_part.exists() else 0
                 upd = self.storage.update_task(
-                    task_id, status="paused", progress=pct, downloadedBytes=downloaded, totalBytes=total, speedBps=0
+                    task_id, status="downloading", downloadedBytes=v_existing + a_existing, error=""
                 )
                 self._emit_task(upd)
-                return
 
-            if outcome == "cancelled":
-                if part.exists():
-                    try:
-                        part.unlink()
-                    except OSError:
-                        pass
-                upd = self.storage.update_task(task_id, status="cancelled", speedBps=0)
+                if not v_done_flag.exists():
+                    v_out, v_size, _ = download_file_stream(v_part, url, fallback_url, 0, total_ref, False)
+                    if v_out in ("paused", "cancelled"):
+                        if v_out == "cancelled":
+                            for fp in (v_part, a_part, v_done_flag):
+                                if fp.exists():
+                                    try: fp.unlink()
+                                    except OSError: pass
+                            self._emit_task(self.storage.update_task(task_id, status="cancelled", speedBps=0))
+                        else:
+                            agg = v_size + a_existing
+                            pct = (agg / total_ref[0] * 100.0) if total_ref[0] > 0 else 0.0
+                            self._emit_task(self.storage.update_task(task_id, status="paused", progress=pct, downloadedBytes=agg, totalBytes=max(total_ref[0], agg), speedBps=0))
+                        return
+                    v_done_flag.write_text(str(v_size), encoding="utf-8")
+                else:
+                    v_size = v_part.stat().st_size if v_part.exists() else 0
+
+                # Update total estimate cleanly with actual video size
+                total_ref[0] = max(total_ref[0], v_size + a_existing)
+                a_out, a_size, _ = download_file_stream(a_part, audio_url, audio_backup, v_size, total_ref, False)
+                if a_out in ("paused", "cancelled"):
+                    if a_out == "cancelled":
+                        for fp in (v_part, a_part, v_done_flag):
+                            if fp.exists():
+                                try: fp.unlink()
+                                except OSError: pass
+                        self._emit_task(self.storage.update_task(task_id, status="cancelled", speedBps=0))
+                    else:
+                        agg = v_size + a_size
+                        pct = (agg / total_ref[0] * 100.0) if total_ref[0] > 0 else 0.0
+                        self._emit_task(self.storage.update_task(task_id, status="paused", progress=pct, downloadedBytes=agg, totalBytes=max(total_ref[0], agg), speedBps=0))
+                    return
+
+                # Stage 3: lossless ffmpeg stream copy mux
+                self._emit_task(
+                    self.storage.update_task(
+                        task_id,
+                        status="muxing",
+                        progress=99.5,
+                        downloadedBytes=v_size + a_size,
+                        totalBytes=v_size + a_size,
+                        speedBps=0,
+                    )
+                )
+                mux_lossless_mp4(v_part, a_part, target)
+                for fp in (v_part, a_part, v_done_flag):
+                    if fp.exists():
+                        try:
+                            fp.unlink()
+                        except OSError:
+                            pass
+            else:
+                part = target.with_name(target.name + ".part")
+                existing = part.stat().st_size if part.exists() else 0
+                upd = self.storage.update_task(
+                    task_id, status="downloading", downloadedBytes=existing, error=""
+                )
                 self._emit_task(upd)
-                return
 
-            # Validate magic header to ensure lossless authentic media file
-            ok, reason = _verify_file_signature(part, internal["mediaType"], ext)
-            if not ok:
-                raise RuntimeError(reason)
+                outcome, downloaded, hasher = download_file_stream(
+                    part, url, fallback_url, 0, total_ref, compute_hash=bool(settings.get("verifySha256"))
+                )
+                if outcome == "paused":
+                    pct = (downloaded / total_ref[0] * 100.0) if total_ref[0] > 0 else 0.0
+                    self._emit_task(
+                        self.storage.update_task(
+                            task_id, status="paused", progress=pct, downloadedBytes=downloaded, totalBytes=total_ref[0], speedBps=0
+                        )
+                    )
+                    return
 
-            # Finalize atomically
-            os.replace(part, target)
+                if outcome == "cancelled":
+                    if part.exists():
+                        try:
+                            part.unlink()
+                        except OSError:
+                            pass
+                    self._emit_task(self.storage.update_task(task_id, status="cancelled", speedBps=0))
+                    return
+
+                ok, reason = _verify_file_signature(part, internal["mediaType"], ext)
+                if not ok:
+                    raise RuntimeError(reason)
+                os.replace(part, target)
+
             final_size = target.stat().st_size
             digest = ""
             if settings.get("verifySha256"):

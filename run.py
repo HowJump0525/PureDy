@@ -89,7 +89,7 @@ def _open_ui(url: str, browser_only: bool = False) -> None:
         if exe:
             try:
                 subprocess.Popen(
-                    [exe, f"--app={url}", "--window-size=1120,820"],
+                    [exe, f"--app={url}", "--window-size=1180,860"],
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                 )

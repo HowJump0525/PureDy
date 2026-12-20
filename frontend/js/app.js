@@ -73,8 +73,42 @@ function fmtEta(downloaded, total, speed) {
   return `剩余 ${m}m${s}s`;
 }
 
+function detectLocalPlatform(text) {
+  const raw = String(text || "").trim();
+  if (!raw) return null;
+  if (/bilibili\.com|b23\.tv|\bBV1[0-9A-Za-z]{9}\b|\bav\d{4,15}\b/i.test(raw)) return "bilibili";
+  if (/douyin\.com|iesdouyin\.com|^\s*\d{18,20}\s*$/i.test(raw)) return "douyin";
+  return null;
+}
+
 function extractLocalUrlHint(text) {
-  return /https?:\/\/|^\s*\d{18,20}\s*$/.test(String(text || "").trim());
+  return Boolean(detectLocalPlatform(text));
+}
+
+function updateDetectedChip(text) {
+  const chip = $("#detected-platform");
+  if (!chip) return;
+  const plat = detectLocalPlatform(text);
+  if (!plat) {
+    chip.hidden = true;
+    chip.textContent = "";
+    return;
+  }
+  chip.hidden = false;
+  if (plat === "bilibili") {
+    chip.textContent = "B 站";
+    chip.className = "detected-chip is-bili";
+  } else {
+    chip.textContent = "抖音";
+    chip.className = "detected-chip";
+  }
+}
+
+function platformBadgeHtml(platform) {
+  if (platform === "bilibili") {
+    return `<span class="badge badge-bili">B 站</span>`;
+  }
+  return `<span class="badge badge-douyin">抖音</span>`;
 }
 
 async function copyText(text, successMsg = "已复制") {
@@ -210,14 +244,21 @@ async function refreshHealth() {
   const dot = $("#backend-dot");
   const label = $("#backend-status");
   const cookieWrap = $("#cookie-status-wrap");
+  const cookieText = $("#cookie-status-text");
   try {
     const data = await api.health();
     dot.className = "status-dot online";
     const engineList = [];
-    if (data.engines?.iesdouyinSsr) engineList.push("母版直连");
-    if (data.engines?.ytDlp) engineList.push("yt-dlp 兜底");
+    if (data.engines?.iesdouyinSsr) engineList.push("抖音原画");
+    if (data.engines?.bilibiliApi) engineList.push(data.engines?.ffmpeg ? "B站合流" : "B站直出");
     label.textContent = engineList.length ? `服务就绪 · ${engineList.join(" / ")}` : "服务就绪";
-    cookieWrap.hidden = !data.engines?.cookieConfigured;
+    const cookies = [];
+    if (data.engines?.cookieConfigured) cookies.push("抖音");
+    if (data.engines?.bilibiliCookieConfigured) cookies.push("B站");
+    cookieWrap.hidden = cookies.length === 0;
+    if (cookieText && cookies.length) {
+      cookieText.textContent = `${cookies.join("/")} Cookie 已配置`;
+    }
     return true;
   } catch {
     dot.className = "status-dot offline";
@@ -257,7 +298,7 @@ function connectEvents() {
       if (state.view === "queue") renderQueue();
     },
     onTasksCleared() {
-      state.tasks = state.tasks.filter((t) => ["queued", "downloading", "paused"].includes(t.status));
+      state.tasks = state.tasks.filter((t) => ["queued", "downloading", "muxing", "paused"].includes(t.status));
       updateQueueBadge();
       if (state.view === "queue") renderQueue();
     },
@@ -265,7 +306,7 @@ function connectEvents() {
 }
 
 function updateQueueBadge() {
-  const activeCount = state.tasks.filter((t) => t.status === "downloading" || t.status === "queued").length;
+  const activeCount = state.tasks.filter((t) => t.status === "downloading" || t.status === "queued" || t.status === "muxing").length;
   const badge = $("#queue-badge");
   if (!badge) return;
   badge.hidden = activeCount === 0;
@@ -317,16 +358,17 @@ async function handleParseSubmit(e) {
   }
 }
 
-async function runSingleParse(overrideInput) {
+async function runSingleParse(overrideInput, page = null) {
   const inputEl = $("#url-input");
   const raw = (overrideInput ?? inputEl.value).trim();
   if (!raw) {
-    setParseError("请先粘贴抖音视频链接、分享口令或作品 ID");
+    setParseError("请先粘贴抖音或 B 站链接、分享口令、BV 号或作品 ID");
     inputEl.focus();
     return;
   }
   if (overrideInput) inputEl.value = overrideInput;
   $("#btn-clear-input").hidden = !inputEl.value;
+  updateDetectedChip(inputEl.value);
 
   state.parsing = true;
   state.batchResults = [];
@@ -341,7 +383,7 @@ async function runSingleParse(overrideInput) {
   submitBtn.innerHTML = `${icons.loader}<span>解析中</span>`;
 
   try {
-    const item = await api.parse(raw);
+    const item = await api.parse(raw, page);
     presentParsedItem(item);
     loadRecentStrip();
   } catch (err) {
@@ -430,17 +472,19 @@ function renderInspector() {
   const avatarSrc = item.author?.avatarUrl ? proxyMediaUrl(item.author.avatarUrl) : "";
   const stats = item.stats || {};
 
+  const isBili = item.platform === "bilibili";
   const authorRow = `
     <div class="author-row">
       <div class="author-info">
         ${avatarSrc ? `<img class="author-avatar" src="${esc(avatarSrc)}" alt="" width="30" height="30">` : ""}
         <div style="min-inline-size:0;">
           <div class="author-name">${esc(item.author?.nickname || "未知作者")}</div>
-          ${item.author?.uniqueId ? `<div class="author-handle">@${esc(item.author.uniqueId)}</div>` : ""}
+          ${item.author?.uniqueId ? `<div class="author-handle">${esc(isBili ? item.author.uniqueId : `@${item.author.uniqueId}`)}</div>` : ""}
         </div>
       </div>
       <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
-        <span class="badge badge-lossless">${icons.shield}<span>无水印</span></span>
+        ${platformBadgeHtml(item.platform)}
+        <span class="badge badge-lossless">${icons.shield}<span>${isBili ? "原流直出" : "无水印"}</span></span>
         <span class="engine-pill">${esc(item.mediaType === "images" ? "图集" : "视频")} · ${esc(item.engine)}</span>
       </div>
     </div>
@@ -571,17 +615,43 @@ function renderInspector() {
   const streams = item.streams || [];
   const selected = getSelectedStream();
   const isLandscape = selected && selected.width && selected.height && selected.width > selected.height;
+  const pages = Array.isArray(item.pages) ? item.pages : [];
+  const lockedQualities = Array.isArray(item.lockedQualities) ? item.lockedQualities : [];
 
-  // Real bitrate comparison vs standard transcoded 1080p stream
+  // Real bitrate comparison vs standard transcoded 1080p stream (Douyin)
   let gainNote = "";
-  const master = streams.find((s) => s.isLossless);
-  const trans1080 = streams.find((s) => !s.isLossless && (s.height >= 1000 || s.width >= 1000));
-  if (master && trans1080 && master.bitrateKbps > 0 && trans1080.bitrateKbps > 0) {
-    const ratio = master.bitrateKbps / trans1080.bitrateKbps;
-    if (ratio >= 1.25) {
-      gainNote = `${icons.sparkles}<span>原画码率达转码 1080P 的 ${ratio.toFixed(1)}×</span>`;
+  if (!isBili) {
+    const master = streams.find((s) => s.isLossless);
+    const trans1080 = streams.find((s) => !s.isLossless && (s.height >= 1000 || s.width >= 1000));
+    if (master && trans1080 && master.bitrateKbps > 0 && trans1080.bitrateKbps > 0) {
+      const ratio = master.bitrateKbps / trans1080.bitrateKbps;
+      if (ratio >= 1.25) {
+        gainNote = `${icons.sparkles}<span>原画码率达转码 1080P 的 ${ratio.toFixed(1)}×</span>`;
+      }
     }
+  } else if (selected?.isDash) {
+    gainNote = `${icons.sparkles}<span>音视频分离流 · 自动无损合流</span>`;
   }
+
+  const pagesBarHtml =
+    isBili && pages.length > 1
+      ? `
+        <div class="pages-bar">
+          <div class="section-label">
+            <span>分 P 选集（共 ${pages.length} 集）</span>
+            <button type="button" class="link-btn" id="btn-bili-dl-all-pages">下载全部分 P</button>
+          </div>
+          <div class="pages-scroll">
+            ${pages
+              .map(
+                (p) =>
+                  `<button type="button" class="page-pill ${p.page === item.currentPage ? "active" : ""}" data-bili-page="${p.page}" title="P${p.page} ${esc(p.part)}">P${p.page} · ${esc(p.part)}</button>`
+              )
+              .join("")}
+          </div>
+        </div>
+      `
+      : "";
 
   container.innerHTML = `
     <article class="inspector-card">
@@ -589,12 +659,12 @@ function renderInspector() {
         ${coverSrc ? `<img src="${esc(coverSrc)}" alt="${esc(item.title)}" width="${isLandscape ? 640 : 360}" height="${isLandscape ? 360 : 540}" id="preview-poster">` : ""}
         ${
           item.previewUrl
-            ? `<button type="button" class="preview-play-overlay" id="btn-play-preview" aria-label="在线预览无水印视频">
+            ? `<button type="button" class="preview-play-overlay" id="btn-play-preview" aria-label="在线预览视频">
                 <span class="preview-play-circle">${icons.play}</span>
               </button>`
             : ""
         }
-        <span class="preview-wm-badge">${icons.shield}<span>无水印预览</span></span>
+        <span class="preview-wm-badge">${icons.shield}<span>${isBili ? "B 站预览" : "无水印预览"}</span></span>
         ${item.durationMs ? `<span class="preview-duration">${fmtDuration(item.durationMs)}</span>` : ""}
       </div>
 
@@ -602,9 +672,10 @@ function renderInspector() {
         ${authorRow}
         <h2 class="item-title">${esc(item.title)}</h2>
         ${statsRow}
+        ${pagesBarHtml}
 
         <div class="section-label">
-          <span>选择下载画质（字节原始直链）</span>
+          <span>${isBili ? "选择下载画质（DASH 无损合流 / MP4 直出）" : "选择下载画质（字节原始直链）"}</span>
           ${gainNote ? `<span class="ratio-gain-note">${gainNote}</span>` : ""}
         </div>
 
@@ -637,8 +708,14 @@ function renderInspector() {
             .join("")}
         </div>
 
+        ${
+          lockedQualities.length
+            ? `<div class="locked-hint">${icons.info}<span>在设置中填入 B 站 Cookie（SESSDATA）可进一步解锁：${esc(lockedQualities.join(" / "))}</span></div>`
+            : ""
+        }
+
         <div class="extras-row">
-          ${item.coverUrl ? `<label class="check-label"><input type="checkbox" id="chk-cover" ${state.wantCover ? "checked" : ""}><span>同时下载无水印封面</span></label>` : ""}
+          ${item.coverUrl ? `<label class="check-label"><input type="checkbox" id="chk-cover" ${state.wantCover ? "checked" : ""}><span>同时下载封面</span></label>` : ""}
           ${item.audio ? `<label class="check-label"><input type="checkbox" id="chk-audio" ${state.wantAudio ? "checked" : ""}><span>同时下载原声音频 (.${esc(item.audio.ext)})</span></label>` : ""}
         </div>
 
@@ -655,6 +732,39 @@ function renderInspector() {
       </div>
     </article>
   `;
+
+  // Bilibili multi-P switch & download-all
+  for (const pBtn of $$("[data-bili-page]", container)) {
+    pBtn.addEventListener("click", () => {
+      const pNum = Number(pBtn.dataset.biliPage);
+      if (pNum && pNum !== item.currentPage) {
+        runSingleParse(item.bvid || item.shareUrl, pNum);
+      }
+    });
+  }
+  $("#btn-bili-dl-all-pages")?.addEventListener("click", async () => {
+    const btn = $("#btn-bili-dl-all-pages");
+    btn.disabled = true;
+    btn.textContent = "正在加入队列…";
+    let added = 0;
+    for (const p of pages) {
+      try {
+        const pItem = p.page === item.currentPage ? item : await api.parse(item.bvid || item.shareUrl, p.page);
+        if (pItem?.streams?.length) {
+          await api.createDownloads({
+            awemeId: pItem.awemeId,
+            item: pItem,
+            streamId: pItem.streams[0].id,
+          });
+          added++;
+        }
+      } catch {}
+    }
+    showToast(`已将 ${added} / ${pages.length} 集加入下载队列`, added > 0 ? "success" : "error");
+    if (added > 0) switchView("queue");
+    btn.disabled = false;
+    btn.textContent = "下载全部分 P";
+  });
 
   // Play inline preview through Range-aware local proxy
   $("#btn-play-preview")?.addEventListener("click", () => {
@@ -689,7 +799,10 @@ function renderInspector() {
   $("#chk-audio")?.addEventListener("change", (e) => (state.wantAudio = e.target.checked));
   $("#btn-copy-direct")?.addEventListener("click", () => {
     const chosen = getSelectedStream();
-    if (chosen) copyText(chosen.url, "已复制无水印原画直链（需携带 Referer: https://www.douyin.com/ 访问）");
+    if (chosen) {
+      const ref = isBili ? "https://www.bilibili.com/" : "https://www.douyin.com/";
+      copyText(chosen.url, `已复制直链（外部下载需携带 Referer: ${ref}）`);
+    }
   });
 
   $("#btn-download-video")?.addEventListener("click", async () => {
@@ -760,6 +873,7 @@ function renderBatchResults() {
               <div class="list-info">
                 <div class="list-title">${esc(it.title)}</div>
                 <div class="list-meta">
+                  ${platformBadgeHtml(it.platform)}
                   <span>${esc(it.author?.nickname || "")}</span>
                   <span>·</span>
                   <span>${esc(it.mediaType === "images" ? `${it.images.length} 张图集` : best?.label || "视频")}</span>
@@ -854,10 +968,11 @@ async function loadRecentStrip() {
               <div class="list-info">
                 <div class="list-title">${esc(r.title)}</div>
                 <div class="list-meta">
+                  ${platformBadgeHtml(r.platform)}
                   <span>${esc(r.author)}</span>
                   ${r.bestResolution ? `<span>· ${esc(r.bestResolution)}</span>` : ""}
                   ${r.bestSize ? `<span>· ${fmtBytes(r.bestSize)}</span>` : ""}
-                  ${r.bestIsLossless ? `<span class="badge badge-lossless">原画母版</span>` : ""}
+                  ${r.bestIsLossless ? `<span class="badge badge-lossless">原画</span>` : ""}
                 </div>
               </div>
               <span class="badge badge-neutral">重开</span>
@@ -886,6 +1001,7 @@ async function loadRecentStrip() {
 const STATUS_LABELS = {
   queued: ["排队中", "badge-neutral"],
   downloading: ["下载中", "badge-compat"],
+  muxing: ["无损合流中", "badge-compat"],
   paused: ["已暂停", "badge-warn"],
   completed: ["已完成", "badge-lossless"],
   failed: ["失败", "badge-danger"],
@@ -896,7 +1012,7 @@ function renderQueue() {
   const host = $("#queue-content");
   let list = state.tasks;
   if (state.taskFilter === "active") {
-    list = list.filter((t) => t.status === "queued" || t.status === "downloading");
+    list = list.filter((t) => t.status === "queued" || t.status === "downloading" || t.status === "muxing");
   } else if (state.taskFilter === "completed") {
     list = list.filter((t) => t.status === "completed");
   } else if (state.taskFilter === "failed") {
@@ -908,7 +1024,7 @@ function renderQueue() {
       <div class="empty-state">
         ${icons.inbox}
         <div class="empty-title">当前没有下载任务</div>
-        <div class="empty-desc">在「解析」页粘贴抖音链接，选定原画母版即可开始零重编码直下。</div>
+        <div class="empty-desc">在「解析」页粘贴抖音或 B 站链接，选定最高画质即可零重编码直下。</div>
         <button type="button" class="btn btn-sm" id="btn-empty-go-parse">前往解析</button>
       </div>
     `;
@@ -920,7 +1036,7 @@ function renderQueue() {
     .map((t) => {
       const [statusText, statusCls] = STATUS_LABELS[t.status] || [t.status, "badge-neutral"];
       const thumb = t.coverUrl ? proxyMediaUrl(t.coverUrl) : "";
-      const isIndet = t.status === "queued" || (t.status === "downloading" && !t.totalBytes);
+      const isIndet = t.status === "queued" || t.status === "muxing" || (t.status === "downloading" && !t.totalBytes);
       const progCls =
         t.status === "completed"
           ? "is-done"
@@ -939,6 +1055,7 @@ function renderQueue() {
           <div class="list-info">
             <div class="list-title" title="${esc(t.filename || t.title)}">${esc(t.filename || t.title)}</div>
             <div class="list-meta">
+              ${platformBadgeHtml(t.platform)}
               <span class="badge ${statusCls}">${esc(statusText)}</span>
               ${t.isLossless ? `<span class="badge badge-lossless">原画</span>` : ""}
               ${t.resolution ? `<span>${esc(t.resolution)}</span>` : ""}
@@ -1027,6 +1144,7 @@ async function loadHistory(query = "") {
             <div class="list-info">
               <div class="list-title">${esc(r.title)}</div>
               <div class="list-meta">
+                ${platformBadgeHtml(r.platform)}
                 <span>${esc(r.author)}</span>
                 <span>·</span>
                 <span>${esc(r.mediaType === "images" ? "图集" : r.bestQuality || "视频")}</span>
@@ -1090,6 +1208,12 @@ async function openSettings() {
     badge.textContent = s.hasCookie ? "已配置" : "未配置";
     badge.className = s.hasCookie ? "badge badge-lossless" : "badge badge-neutral";
     $("#btn-clear-cookie").hidden = !s.hasCookie;
+
+    $("#set-bili-cookie").value = "";
+    const bBadge = $("#bili-cookie-badge");
+    bBadge.textContent = s.hasBilibiliCookie ? "已配置" : "未配置";
+    bBadge.className = s.hasBilibiliCookie ? "badge badge-lossless" : "badge badge-neutral";
+    $("#btn-clear-bili-cookie").hidden = !s.hasBilibiliCookie;
   } catch (err) {
     showToast(`读取设置失败：${err.message}`, "error");
   }
@@ -1110,7 +1234,21 @@ function initSettings() {
       $("#cookie-badge").className = "badge badge-neutral";
       $("#btn-clear-cookie").hidden = true;
       refreshHealth();
-      showToast("已清除本地 Cookie", "success");
+      showToast("已清除抖音 Cookie", "success");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+
+  $("#btn-clear-bili-cookie").addEventListener("click", async () => {
+    try {
+      const updated = await api.saveSettings({ clearBilibiliCookie: true });
+      state.settings = updated;
+      $("#bili-cookie-badge").textContent = "未配置";
+      $("#bili-cookie-badge").className = "badge badge-neutral";
+      $("#btn-clear-bili-cookie").hidden = true;
+      refreshHealth();
+      showToast("已清除 B 站 Cookie", "success");
     } catch (err) {
       showToast(err.message, "error");
     }
@@ -1135,6 +1273,8 @@ function initSettings() {
     };
     const newCookie = $("#set-cookie").value.trim();
     if (newCookie) patch.douyinCookie = newCookie;
+    const newBiliCookie = $("#set-bili-cookie").value.trim();
+    if (newBiliCookie) patch.bilibiliCookie = newBiliCookie;
 
     try {
       state.settings = await api.saveSettings(patch);
@@ -1160,7 +1300,16 @@ function init() {
   for (const tab of $$(".nav-tab")) {
     tab.addEventListener("click", () => switchView(tab.dataset.view));
   }
-  $("#brand-home").addEventListener("click", () => switchView("parse"));
+  $("#brand-home").addEventListener("click", () => {
+    state.currentItem = null;
+    state.batchResults = [];
+    $("#result-container").hidden = true;
+    $("#batch-container").hidden = true;
+    setParseError("");
+    switchView("parse");
+    updateHeroCompact();
+    loadRecentStrip();
+  });
   $("#btn-open-dir").addEventListener("click", async () => {
     try {
       await api.openDownloadDir();
@@ -1181,11 +1330,13 @@ function init() {
   const clearBtn = $("#btn-clear-input");
   urlInput.addEventListener("input", () => {
     clearBtn.hidden = !urlInput.value;
+    updateDetectedChip(urlInput.value);
     setParseError("");
   });
   clearBtn.addEventListener("click", () => {
     urlInput.value = "";
     clearBtn.hidden = true;
+    updateDetectedChip("");
     state.currentItem = null;
     $("#result-container").hidden = true;
     setParseError("");
@@ -1200,6 +1351,7 @@ function init() {
       if (text) {
         urlInput.value = text.trim();
         clearBtn.hidden = false;
+        updateDetectedChip(urlInput.value);
         setParseError("");
         if (extractLocalUrlHint(text)) {
           runSingleParse(text.trim());
