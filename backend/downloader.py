@@ -91,6 +91,31 @@ def _verify_file_signature(path: Path, media_type: str, ext: str) -> tuple[bool,
         return False, f"校验文件失败：{exc}"
 
 
+def _expand_retry_urls(primary_url: str, backup_url: str, extra_urls: list[str] | None = None) -> list[str]:
+    """Build deduplicated candidate mirror list, including dynamic Douyin play mirrors."""
+    seen: set[str] = set()
+    out: list[str] = []
+
+    def add(u: str) -> None:
+        if u and u not in seen:
+            seen.add(u)
+            out.append(u)
+
+    add(primary_url)
+    add(backup_url)
+    for u in (extra_urls or []):
+        add(u)
+
+    # Dynamically add alternate Douyin play hosts/lines even for legacy saved DB tasks
+    for u in list(out):
+        if "/aweme/v1/play/" in u:
+            if "line=0" in u:
+                add(u.replace("line=0", "line=1"))
+            for host in ("www.iesdouyin.com", "www.douyin.com", "aweme.snssdk.com"):
+                add(re.sub(r"https?://[^/]+/aweme/v1/play/", f"https://{host}/aweme/v1/play/", u))
+    return out
+
+
 class EventHub:
     """Broadcast real-time task events to SSE subscribers."""
 
@@ -187,6 +212,7 @@ class DownloadManager:
                 "_headers": stream.get("headers") or CDN_HEADERS,
                 "_meta": {
                     "fallbackUrl": stream.get("fallbackUrl") or "",
+                    "fallbackUrls": list(stream.get("fallbackUrls") or []),
                     "ext": stream.get("ext") or "mp4",
                     "isDash": bool(stream.get("isDash")),
                     "audioUrl": stream.get("audioUrl") or "",
@@ -208,6 +234,7 @@ class DownloadManager:
         ext: str,
         index: int | None = None,
         headers: dict[str, str] | None = None,
+        fallback_urls: list[str] | None = None,
         custom_dir: str = "",
         subfolder_by_author: bool = False,
     ) -> dict[str, Any]:
@@ -247,7 +274,7 @@ class DownloadManager:
                 "filename": target_path.name,
                 "status": "queued",
                 "_headers": headers or CDN_HEADERS,
-                "_meta": {"ext": ext},
+                "_meta": {"ext": ext, "fallbackUrls": list(fallback_urls or [])},
             }
         )
         self._emit_task(task)
@@ -346,16 +373,24 @@ class DownloadManager:
                 base_offset_bytes: int,
                 known_total_ref: list[int],
                 compute_hash: bool = False,
+                extra_urls: list[str] | None = None,
             ) -> tuple[str, int, Any]:
                 local_existing = dest_part.stat().st_size if dest_part.exists() else 0
                 local_done = local_existing
                 local_hasher = hashlib.sha256() if (compute_hash and local_existing == 0) else None
+                candidates = _expand_retry_urls(primary_url, backup_url, extra_urls)
 
-                def attempt(target_url: str, resume_from: int) -> str:
+                def attempt(target_url: str, resume_from: int, alt_mobile_ua: bool = False) -> str:
                     nonlocal local_done, local_hasher
                     req_h = dict(req_headers_base)
+                    if alt_mobile_ua:
+                        req_h["User-Agent"] = (
+                            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) "
+                            "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1"
+                        )
                     if resume_from > 0:
                         req_h["Range"] = f"bytes={resume_from}-"
+                    expected_len = 0
                     with httpx.Client(timeout=timeout, proxy=proxy, follow_redirects=True) as client:
                         with client.stream("GET", target_url, headers=req_h) as resp:
                             if resp.status_code == 416 and dest_part.exists() and resume_from > 0:
@@ -363,25 +398,34 @@ class DownloadManager:
                             if resp.status_code not in (200, 206):
                                 raise RuntimeError(f"CDN 返回 HTTP {resp.status_code}")
 
+                            ctype = (resp.headers.get("content-type") or "").lower()
+                            if ctype.startswith(("text/html", "application/json")):
+                                raise RuntimeError(f"CDN 返回了非媒体内容 ({ctype})")
+
                             if resp.status_code == 200:
+                                cl_raw = (resp.headers.get("content-length") or "").strip()
+                                if cl_raw.isdigit() and int(cl_raw) == 0:
+                                    raise RuntimeError("CDN 返回空响应体 (Content-Length: 0)")
                                 local_done = 0
                                 mode = "wb"
                                 local_hasher = hashlib.sha256() if compute_hash else None
-                                cl = resp.headers.get("content-length", "")
-                                if cl.isdigit() and not is_dash:
-                                    known_total_ref[0] = int(cl)
-                                elif cl.isdigit() and is_dash:
-                                    known_total_ref[1] = int(cl)
+                                if cl_raw.isdigit():
+                                    expected_len = int(cl_raw)
+                                    if not is_dash:
+                                        known_total_ref[0] = expected_len
+                                    else:
+                                        known_total_ref[1] = expected_len
                             else:
                                 mode = "ab"
                                 cr = resp.headers.get("content-range", "")
                                 if "/" in cr:
                                     tail = cr.rsplit("/", 1)[-1].strip()
                                     if tail.isdigit():
+                                        expected_len = int(tail)
                                         if not is_dash:
-                                            known_total_ref[0] = int(tail)
+                                            known_total_ref[0] = expected_len
                                         else:
-                                            known_total_ref[1] = int(tail)
+                                            known_total_ref[1] = expected_len
 
                             last_emit = time.monotonic()
                             last_bytes = local_done
@@ -421,16 +465,38 @@ class DownloadManager:
                                         self._emit_task(upd)
                                         last_emit = now
                                         last_bytes = local_done
+
+                    if local_done < 64:
+                        raise RuntimeError(f"CDN 返回内容过短 ({local_done} B)")
+                    if expected_len > 0 and local_done < expected_len:
+                        raise RuntimeError(f"传输提前中断 ({local_done}/{expected_len} B)")
                     return "done"
 
-                try:
-                    out = attempt(primary_url, local_existing)
-                except Exception as first_err:
-                    if backup_url and backup_url != primary_url:
-                        out = attempt(backup_url, dest_part.stat().st_size if dest_part.exists() else 0)
-                    else:
-                        raise first_err
-                return out, local_done, local_hasher
+                last_err: Exception | None = None
+                for round_idx in range(2):
+                    for idx, cand_url in enumerate(candidates):
+                        try:
+                            cur_resume = dest_part.stat().st_size if dest_part.exists() else 0
+                            # On second round or Douyin play URLs, alternate mobile UA
+                            use_mobile = (round_idx == 1 and "/aweme/v1/play/" in cand_url)
+                            out = attempt(cand_url, cur_resume, alt_mobile_ua=use_mobile)
+                            return out, local_done, local_hasher
+                        except Exception as exc:
+                            last_err = exc
+                            # Clean tiny invalid stub before trying next mirror
+                            if dest_part.exists() and dest_part.stat().st_size < 64:
+                                try:
+                                    dest_part.unlink()
+                                except OSError:
+                                    pass
+                            if round_idx == 0 and idx == 0 and "/aweme/v1/play/" in cand_url:
+                                time.sleep(0.5)
+                            continue
+                    if round_idx == 0:
+                        time.sleep(1.0)
+                if last_err is not None:
+                    raise last_err
+                raise RuntimeError("没有可用的下载镜像地址")
 
             total_ref = [int(internal.get("totalBytes") or 0), 0]
             hasher = None
@@ -510,7 +576,13 @@ class DownloadManager:
                 self._emit_task(upd)
 
                 outcome, downloaded, hasher = download_file_stream(
-                    part, url, fallback_url, 0, total_ref, compute_hash=bool(settings.get("verifySha256"))
+                    part,
+                    url,
+                    fallback_url,
+                    0,
+                    total_ref,
+                    compute_hash=bool(settings.get("verifySha256")),
+                    extra_urls=list(meta.get("fallbackUrls") or []),
                 )
                 if outcome == "paused":
                     pct = (downloaded / total_ref[0] * 100.0) if total_ref[0] > 0 else 0.0

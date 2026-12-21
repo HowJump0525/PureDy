@@ -24,6 +24,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "downloadAudio": False,
     "douyinCookie": "",
     "bilibiliCookie": "",
+    "xiaohongshuCookie": "",
     "useYtDlpFallback": True,
     "verifySha256": False,
     "proxyUrl": "",
@@ -115,7 +116,9 @@ def public_settings(settings: dict[str, Any] | None = None) -> dict[str, Any]:
     s = dict(settings or load_settings())
     s["hasCookie"], s["douyinCookiePreview"] = _mask_cookie(s.get("douyinCookie") or "")
     s["hasBilibiliCookie"], s["bilibiliCookiePreview"] = _mask_cookie(s.get("bilibiliCookie") or "")
+    s["hasXhsCookie"], s["xhsCookiePreview"] = _mask_cookie(s.get("xiaohongshuCookie") or "")
     # Never echo raw cookies back; frontend tracks *CookieConfigured flags.
     s["douyinCookie"] = ""
     s["bilibiliCookie"] = ""
+    s["xiaohongshuCookie"] = ""
     return s

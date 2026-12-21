@@ -1,17 +1,21 @@
-# 澄影 PureDy · 抖音 / B 站无损原画下载器
+# 澄影 PureDy · 抖音 / B 站 / 小红书无损下载器
 
-克制、零广告、字节级无损直出的 **抖音 & B 站** 视频 / 多 P / 图集 / 实况图下载器。统一智能识别输入框自动区分平台，前后端采用 REST API v1 + SSE 实时事件流契约，默认同源一键启动，也支持独立单文件 EXE 与前后端分离部署。
+克制、零广告、字节级无损直出的 **抖音 / B 站 / 小红书** 视频、图文、实况与多 P 下载器。统一智能识别输入框自动区分平台，前后端采用 REST API v1 + SSE 实时事件流契约，默认同源一键启动，也支持独立单文件 EXE 与前后端分离部署。
 
 ## 核心特点
 
-- **抖音真正无损原画母版**：自动探测 `aweme.snssdk.com/aweme/v1/play/?ratio=default`，直接命中字节 TOS **未转码原始母版路径 (`tos-cn-v-*`)**，保留原始分辨率（最高 4K）、帧率与高码率，全程无水印、零二次重编码。
+- **抖音真正无损原画母版**：自动探测 `aweme.snssdk.com/aweme/v1/play/?ratio=default`，直接命中字节 TOS **未转码原始母版路径 (`tos-cn-v-*`)**，保留原始分辨率（最高 4K）、帧率与高码率，全程无水印、零二次重编码；内置多镜像与 `UA` 切换自动重试，避免空响应失败。
+- **小红书无水印无损图文 & 4K 原画母版视频**：
+  - 自动识别 `xhslink.com` 短链与 `xiaohongshu.com` 笔记链接（自动保留 `xsec_token`），免登录解析。
+  - **图文原图**：提取原始上传 `fileId` 直连 `sns-img-bd.xhscdn.com`，提供 **原图直出 / 无损 PNG / 高兼容 JPG** 三档导出，并自动识别实况图 LivePhoto 视频轨。
+  - **原画母版视频**：提取 `video.consumer.originVideoKey` 直连 `sns-video-bd/hw/al.xhscdn.com`，实测可获取 **4K 60fps 22.7 Mbps** 原始未转码母版（远高于网页转码 720P 流）。
 - **B 站 DASH 无损合流 & 免登录 1080P**：
   - 自动识别 `bilibili.com/video/BV...`、`av...`、`b23.tv` 短链与裸 BV/av 号，支持 **多 P 选集** 与 **一键下载全部分 P**。
   - **免登录即可提取 1080P DASH 高码率流**（通过 `try_look=1` + 最高音质音轨），内嵌 `ffmpeg` 通过 `-c copy -movflags +faststart` **流复制无损合流**为单个 MP4，零二次压缩。
   - 在设置中填入 B 站 Cookie（含 `SESSDATA`）后，自动切换 WBI 签名接口解锁 `1080P+`、`1080P60`、`4K`、`8K`、`HDR`、`杜比视界` 与 `Hi-Res FLAC` 无损音轨。
-- **零依赖 MP4 Box 元数据探测**：无需额外安装 `ffprobe`，轻量化 Range 请求解析抖音 MP4 `moov` 原子，精确展示每档流分辨率、编码（H.264 / HEVC / AV1）、帧率、码率、音轨与文件大小。
-- **高可靠下载引擎**：多线程并发队列、`.part` 断点续传（含 DASH 分段续传）、原子重命名、魔数校验、可选 SHA-256 校验、SSE 实时进度与剩余时间估算。
-- **统一极简双主题 UI**：单输入框智能识别抖音与 B 站、支持混贴批量解析、共用队列/历史/设置；已修复容器 `box-sizing` 与首页纵向留白，常规窗口尺寸下无多余横/纵滚动条。
+- **零依赖 MP4 Box 元数据探测**：无需额外安装 `ffprobe`，轻量化 Range 请求解析抖音与小红书 MP4 `moov` 原子，精确展示每档流分辨率、编码（H.264 / HEVC / AV1）、帧率、码率、音轨与文件大小。
+- **高可靠下载引擎**：多线程并发队列、`.part` 断点续传（含 DASH 分段续传）、多镜像自动回退与空包校验、原子重命名、魔数校验、可选 SHA-256 校验、SSE 实时进度与剩余时间估算。
+- **统一极简双主题 UI**：单输入框智能识别抖音、B 站与小红书，支持三平台混贴批量解析、共用队列/历史/设置；常规窗口尺寸下无多余横/纵滚动条。
 
 ## 设计与开源参考
 
@@ -105,8 +109,9 @@ python run.py --host 0.0.0.0 --port 8765 --no-browser --no-tray
 │   ├── mp4_probe.py        # 零依赖 MP4 Box 元数据探测（Range）
 │   ├── downloader.py       # 并发直下 + DASH 分段续传合流 + SSE 广播
 │   ├── server.py           # REST API v1 + 双平台 Range 代理 + 静态托管
-│   ├── douyin/             # 抖音解析器（ttwid + SSR + Cookie + yt-dlp）
-│   └── bilibili/           # B 站解析器（WBI + try_look DASH + 多P + durl）
+│   ├── douyin/             # 抖音解析器（ttwid + SSR + 多镜像 + Cookie + yt-dlp）
+│   ├── bilibili/           # B 站解析器（WBI + try_look DASH + 多P + durl）
+│   └── xiaohongshu/        # 小红书解析器（H5/Web SSR + originVideoKey + 原图/实况）
 └── frontend/
     ├── index.html          # 语义化 HTML5 结构
     ├── css/tokens.css      # 深浅双主题设计令牌

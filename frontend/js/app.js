@@ -76,6 +76,7 @@ function fmtEta(downloaded, total, speed) {
 function detectLocalPlatform(text) {
   const raw = String(text || "").trim();
   if (!raw) return null;
+  if (/xiaohongshu\.com|xhslink\.com/i.test(raw)) return "xiaohongshu";
   if (/bilibili\.com|b23\.tv|\bBV1[0-9A-Za-z]{9}\b|\bav\d{4,15}\b/i.test(raw)) return "bilibili";
   if (/douyin\.com|iesdouyin\.com|^\s*\d{18,20}\s*$/i.test(raw)) return "douyin";
   return null;
@@ -95,7 +96,10 @@ function updateDetectedChip(text) {
     return;
   }
   chip.hidden = false;
-  if (plat === "bilibili") {
+  if (plat === "xiaohongshu") {
+    chip.textContent = "小红书";
+    chip.className = "detected-chip is-xhs";
+  } else if (plat === "bilibili") {
     chip.textContent = "B 站";
     chip.className = "detected-chip is-bili";
   } else {
@@ -105,6 +109,9 @@ function updateDetectedChip(text) {
 }
 
 function platformBadgeHtml(platform) {
+  if (platform === "xiaohongshu") {
+    return `<span class="badge badge-xhs">小红书</span>`;
+  }
   if (platform === "bilibili") {
     return `<span class="badge badge-bili">B 站</span>`;
   }
@@ -136,6 +143,7 @@ const state = {
   currentItem: null,
   selectedStreamId: "",
   selectedImageIndices: new Set(),
+  imageFormat: "raw",
   wantCover: false,
   wantAudio: false,
   wantLive: false,
@@ -249,12 +257,14 @@ async function refreshHealth() {
     const data = await api.health();
     dot.className = "status-dot online";
     const engineList = [];
-    if (data.engines?.iesdouyinSsr) engineList.push("抖音原画");
-    if (data.engines?.bilibiliApi) engineList.push(data.engines?.ffmpeg ? "B站合流" : "B站直出");
+    if (data.engines?.iesdouyinSsr) engineList.push("抖音");
+    if (data.engines?.bilibiliApi) engineList.push(data.engines?.ffmpeg ? "B站合流" : "B站");
+    if (data.engines?.xiaohongshuSsr) engineList.push("小红书");
     label.textContent = engineList.length ? `服务就绪 · ${engineList.join(" / ")}` : "服务就绪";
     const cookies = [];
     if (data.engines?.cookieConfigured) cookies.push("抖音");
     if (data.engines?.bilibiliCookieConfigured) cookies.push("B站");
+    if (data.engines?.xiaohongshuCookieConfigured) cookies.push("小红书");
     cookieWrap.hidden = cookies.length === 0;
     if (cookieText && cookies.length) {
       cookieText.textContent = `${cookies.join("/")} Cookie 已配置`;
@@ -362,7 +372,7 @@ async function runSingleParse(overrideInput, page = null) {
   const inputEl = $("#url-input");
   const raw = (overrideInput ?? inputEl.value).trim();
   if (!raw) {
-    setParseError("请先粘贴抖音或 B 站链接、分享口令、BV 号或作品 ID");
+    setParseError("请先粘贴抖音、B 站或小红书链接、分享口令或 BV 号");
     inputEl.focus();
     return;
   }
@@ -435,6 +445,7 @@ async function runBatchParse() {
 
 function presentParsedItem(item) {
   state.currentItem = item;
+  state.imageFormat = "raw";
   state.wantCover = false;
   state.wantAudio = false;
   state.wantLive = false;
@@ -473,13 +484,14 @@ function renderInspector() {
   const stats = item.stats || {};
 
   const isBili = item.platform === "bilibili";
+  const isXhs = item.platform === "xiaohongshu";
   const authorRow = `
     <div class="author-row">
       <div class="author-info">
         ${avatarSrc ? `<img class="author-avatar" src="${esc(avatarSrc)}" alt="" width="30" height="30">` : ""}
         <div style="min-inline-size:0;">
           <div class="author-name">${esc(item.author?.nickname || "未知作者")}</div>
-          ${item.author?.uniqueId ? `<div class="author-handle">${esc(isBili ? item.author.uniqueId : `@${item.author.uniqueId}`)}</div>` : ""}
+          ${item.author?.uniqueId ? `<div class="author-handle">${esc(isBili ? item.author.uniqueId : (isXhs ? `ID ${item.author.uniqueId.slice(0, 12)}` : `@${item.author.uniqueId}`))}</div>` : ""}
         </div>
       </div>
       <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
@@ -503,6 +515,7 @@ function renderInspector() {
   if (item.mediaType === "images") {
     const imgs = item.images || [];
     const hasLive = imgs.some((i) => i.liveVideoUrl);
+    const hasFormatChoices = imgs.some((i) => i.pngUrl && i.jpgUrl);
     const selectedCount = state.selectedImageIndices.size;
 
     container.innerHTML = `
@@ -513,19 +526,30 @@ function renderInspector() {
           ${statsRow}
           <div class="section-label">
             <span>无水印原图 · 已选 ${selectedCount} / ${imgs.length} 张</span>
-            <button type="button" class="link-btn" id="btn-img-toggle-all">
-              ${selectedCount === imgs.length ? "取消全选" : "全选"}
-            </button>
+            <div style="display:inline-flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              ${
+                hasFormatChoices
+                  ? `<div class="seg-inline" role="group" aria-label="图片导出格式">
+                      <button type="button" class="seg-btn ${state.imageFormat === "raw" ? "active" : ""}" data-img-fmt="raw">原图直出</button>
+                      <button type="button" class="seg-btn ${state.imageFormat === "png" ? "active" : ""}" data-img-fmt="png">无损 PNG</button>
+                      <button type="button" class="seg-btn ${state.imageFormat === "jpg" ? "active" : ""}" data-img-fmt="jpg">高兼容 JPG</button>
+                    </div>`
+                  : ""
+              }
+              <button type="button" class="link-btn" id="btn-img-toggle-all">
+                ${selectedCount === imgs.length ? "取消全选" : "全选"}
+              </button>
+            </div>
           </div>
           <div class="images-grid">
             ${imgs
               .map((img) => {
                 const sel = state.selectedImageIndices.has(img.index);
-                const src = proxyMediaUrl(img.url);
+                const src = proxyMediaUrl(img.previewUrl || img.url);
                 return `
                   <div class="image-tile ${sel ? "selected" : ""}" data-img-index="${img.index}" role="checkbox" aria-checked="${sel}" tabindex="0">
                     <img src="${esc(src)}" alt="图集第 ${img.index} 张" loading="lazy" width="300" height="400">
-                    <span class="image-tile-index">#${img.index}${img.liveVideoUrl ? " · LIVE" : ""}</span>
+                    <span class="image-tile-index">#${img.index}${img.width && img.height ? ` · ${img.width}×${img.height}` : ""}${img.liveVideoUrl ? " · LIVE" : ""}</span>
                     <button type="button" class="image-tile-check" data-check-only="${img.index}" aria-label="选择第 ${img.index} 张">
                       ${sel ? icons.check : ""}
                     </button>
@@ -552,6 +576,15 @@ function renderInspector() {
       </article>
     `;
 
+    for (const fmtBtn of $$("[data-img-fmt]", container)) {
+      fmtBtn.addEventListener("click", () => {
+        state.imageFormat = fmtBtn.dataset.imgFmt;
+        for (const other of $$("[data-img-fmt]", container)) {
+          other.classList.toggle("active", other === fmtBtn);
+        }
+      });
+    }
+
     $("#btn-img-toggle-all")?.addEventListener("click", () => {
       if (state.selectedImageIndices.size === imgs.length) {
         state.selectedImageIndices.clear();
@@ -572,7 +605,7 @@ function renderInspector() {
         }
         const imgObj = imgs.find((i) => i.index === idx);
         if (imgObj) {
-          $("#lightbox-img").src = proxyMediaUrl(imgObj.url);
+          $("#lightbox-img").src = proxyMediaUrl(imgObj.previewUrl || imgObj.url);
           $("#lightbox-dialog").showModal();
         }
       });
@@ -597,6 +630,7 @@ function renderInspector() {
           awemeId: item.awemeId,
           item,
           downloadImages: true,
+          imageFormat: state.imageFormat,
           imageIndices: Array.from(state.selectedImageIndices).sort((a, b) => a - b),
           downloadLiveVideos: state.wantLive,
           downloadAudio: state.wantAudio,
@@ -618,15 +652,18 @@ function renderInspector() {
   const pages = Array.isArray(item.pages) ? item.pages : [];
   const lockedQualities = Array.isArray(item.lockedQualities) ? item.lockedQualities : [];
 
-  // Real bitrate comparison vs standard transcoded 1080p stream (Douyin)
+  // Real bitrate comparison vs highest standard transcoded stream (Douyin / Xiaohongshu)
   let gainNote = "";
   if (!isBili) {
     const master = streams.find((s) => s.isLossless);
-    const trans1080 = streams.find((s) => !s.isLossless && (s.height >= 1000 || s.width >= 1000));
-    if (master && trans1080 && master.bitrateKbps > 0 && trans1080.bitrateKbps > 0) {
-      const ratio = master.bitrateKbps / trans1080.bitrateKbps;
+    const trans = streams.find((s) => !s.isLossless && s.bitrateKbps > 0);
+    if (master && trans && master.bitrateKbps > 0 && trans.bitrateKbps > 0) {
+      const ratio = master.bitrateKbps / trans.bitrateKbps;
       if (ratio >= 1.25) {
-        gainNote = `${icons.sparkles}<span>原画码率达转码 1080P 的 ${ratio.toFixed(1)}×</span>`;
+        const short = Math.min(trans.width || 0, trans.height || 0);
+        const long_ = Math.max(trans.width || 0, trans.height || 0);
+        const tier = (long_ >= 1900 || short >= 1000) ? "1080P" : (long_ >= 1200 || short >= 700 ? "720P" : "转码流");
+        gainNote = `${icons.sparkles}<span>原画码率达转码 ${tier} 的 ${ratio.toFixed(1)}×</span>`;
       }
     }
   } else if (selected?.isDash) {
@@ -675,7 +712,7 @@ function renderInspector() {
         ${pagesBarHtml}
 
         <div class="section-label">
-          <span>${isBili ? "选择下载画质（DASH 无损合流 / MP4 直出）" : "选择下载画质（字节原始直链）"}</span>
+          <span>${isBili ? "选择下载画质（DASH 无损合流 / MP4 直出）" : (isXhs ? "选择下载画质（小红书无水印直链）" : "选择下载画质（字节原始直链）")}</span>
           ${gainNote ? `<span class="ratio-gain-note">${gainNote}</span>` : ""}
         </div>
 
@@ -800,7 +837,7 @@ function renderInspector() {
   $("#btn-copy-direct")?.addEventListener("click", () => {
     const chosen = getSelectedStream();
     if (chosen) {
-      const ref = isBili ? "https://www.bilibili.com/" : "https://www.douyin.com/";
+      const ref = isXhs ? "https://www.xiaohongshu.com/" : (isBili ? "https://www.bilibili.com/" : "https://www.douyin.com/");
       copyText(chosen.url, `已复制直链（外部下载需携带 Referer: ${ref}）`);
     }
   });
@@ -1214,6 +1251,12 @@ async function openSettings() {
     bBadge.textContent = s.hasBilibiliCookie ? "已配置" : "未配置";
     bBadge.className = s.hasBilibiliCookie ? "badge badge-lossless" : "badge badge-neutral";
     $("#btn-clear-bili-cookie").hidden = !s.hasBilibiliCookie;
+
+    $("#set-xhs-cookie").value = "";
+    const xBadge = $("#xhs-cookie-badge");
+    xBadge.textContent = s.hasXhsCookie ? "已配置" : "未配置";
+    xBadge.className = s.hasXhsCookie ? "badge badge-lossless" : "badge badge-neutral";
+    $("#btn-clear-xhs-cookie").hidden = !s.hasXhsCookie;
   } catch (err) {
     showToast(`读取设置失败：${err.message}`, "error");
   }
@@ -1254,6 +1297,20 @@ function initSettings() {
     }
   });
 
+  $("#btn-clear-xhs-cookie").addEventListener("click", async () => {
+    try {
+      const updated = await api.saveSettings({ clearXhsCookie: true });
+      state.settings = updated;
+      $("#xhs-cookie-badge").textContent = "未配置";
+      $("#xhs-cookie-badge").className = "badge badge-neutral";
+      $("#btn-clear-xhs-cookie").hidden = true;
+      refreshHealth();
+      showToast("已清除小红书 Cookie", "success");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+
   $("#settings-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const saveBtn = $("#btn-settings-save");
@@ -1275,6 +1332,8 @@ function initSettings() {
     if (newCookie) patch.douyinCookie = newCookie;
     const newBiliCookie = $("#set-bili-cookie").value.trim();
     if (newBiliCookie) patch.bilibiliCookie = newBiliCookie;
+    const newXhsCookie = $("#set-xhs-cookie").value.trim();
+    if (newXhsCookie) patch.xiaohongshuCookie = newXhsCookie;
 
     try {
       state.settings = await api.saveSettings(patch);

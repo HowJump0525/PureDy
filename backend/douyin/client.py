@@ -225,15 +225,37 @@ def _pick_best_image_url(img_obj: dict[str, Any] | None) -> str:
     return urls[0] if urls and isinstance(urls[0], str) else ""
 
 
+def _douyin_play_mirrors(url: str) -> list[str]:
+    """Build alternate Douyin play endpoints/lines for resilient redirect resolution."""
+    if "/aweme/v1/play/" not in url:
+        return [url]
+    mirrors = [url]
+    if "line=0" in url:
+        mirrors.append(url.replace("line=0", "line=1"))
+    elif "line=1" in url:
+        mirrors.append(url.replace("line=1", "line=0"))
+    for host in ("www.iesdouyin.com", "www.douyin.com", "aweme.snssdk.com"):
+        swapped = re.sub(r"https?://[^/]+/aweme/v1/play/", f"https://{host}/aweme/v1/play/", url)
+        if swapped not in mirrors:
+            mirrors.append(swapped)
+    return mirrors
+
+
 def _resolve_redirect_location(client: httpx.Client, url: str) -> str:
-    try:
-        resp = client.get(url, headers={"User-Agent": MOBILE_UA}, follow_redirects=False, timeout=10.0)
-        if resp.status_code in (301, 302, 303, 307, 308):
-            loc = resp.headers.get("location", "")
-            if loc:
-                return loc
-    except httpx.HTTPError:
-        pass
+    candidates = _douyin_play_mirrors(url)
+    for round_idx in range(2):
+        for cand in candidates:
+            for ua in (MOBILE_UA, DESKTOP_UA):
+                try:
+                    resp = client.get(cand, headers={"User-Agent": ua}, follow_redirects=False, timeout=10.0)
+                    if resp.status_code in (301, 302, 303, 307, 308):
+                        loc = resp.headers.get("location", "")
+                        if loc and loc.startswith("http") and "/aweme/v1/play/" not in loc:
+                            return loc
+                except httpx.HTTPError:
+                    continue
+        if round_idx == 0:
+            time.sleep(0.45)
     return url
 
 
@@ -390,6 +412,7 @@ def _build_video_streams(
             "note": note,
             "url": direct_url,
             "fallbackUrl": cand["url"],
+            "fallbackUrls": _douyin_play_mirrors(cand["url"]),
             "ext": "mp4",
             "width": width,
             "height": height,

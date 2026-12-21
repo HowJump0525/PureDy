@@ -34,9 +34,11 @@ from .downloader import DownloadManager, EventHub
 from .ffmpeg_util import find_ffmpeg
 from .providers import detect_platform, extract_mixed_links
 from .storage import Storage
+from .xiaohongshu.client import XHS_HEADERS, fetch_xhs_item
+from .xiaohongshu.extractor import resolve_xhs_link
 
 FRONTEND_DIR = BUNDLE_ROOT / "frontend"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 
 # Strict allowlist for media preview proxy to prevent SSRF
 ALLOWED_PROXY_SUFFIXES = (
@@ -60,13 +62,20 @@ ALLOWED_PROXY_SUFFIXES = (
     ".hdslb.com",
     ".biliapi.net",
     ".akamaized.net",
+    # Xiaohongshu
+    ".xhscdn.com",
+    ".xiaohongshu.com",
+    ".xhslink.com",
 )
 
 BILI_HOST_SUFFIXES = (".bilivideo.com", ".bilivideo.cn", ".bilibili.com", ".hdslb.com", ".biliapi.net", ".akamaized.net")
+XHS_HOST_SUFFIXES = (".xhscdn.com", ".xiaohongshu.com", ".xhslink.com")
 
 
 def _proxy_headers_for_url(url: str) -> dict[str, str]:
     host = (urlparse(url).hostname or "").lower()
+    if any(host == suf.lstrip(".") or host.endswith(suf) for suf in XHS_HOST_SUFFIXES):
+        return dict(XHS_HEADERS)
     if any(host == suf.lstrip(".") or host.endswith(suf) for suf in BILI_HOST_SUFFIXES):
         return dict(BILI_HEADERS)
     return dict(CDN_HEADERS)
@@ -140,10 +149,19 @@ class AppContext:
         settings = load_settings()
         platform = detect_platform(raw_input)
         if not platform:
-            raise ValueError("未识别到有效的抖音或 B 站链接 / 作品 ID / BV 号")
+            raise ValueError("未识别到有效的抖音、B 站或小红书链接 / 作品 ID / BV 号")
 
         with self.get_http_client(timeout=18.0) as client:
-            if platform == "bilibili":
+            if platform == "xiaohongshu":
+                xhs_cookie = settings.get("xiaohongshuCookie") or ""
+                resolved = resolve_xhs_link(raw_input, client)
+                item_dict = fetch_xhs_item(
+                    client,
+                    resolved_url=resolved.resolved_url,
+                    note_id=resolved.note_id,
+                    user_cookie=xhs_cookie,
+                )
+            elif platform == "bilibili":
                 bili_cookie = settings.get("bilibiliCookie") or ""
                 resolved = resolve_bili_link(raw_input, client)
                 target_page = page if (page and page >= 1) else resolved.page
@@ -270,15 +288,17 @@ def make_handler(ctx: AppContext):
                         "appName": "PureDy",
                         "status": "ready",
                         "version": APP_VERSION,
-                        "platforms": ["douyin", "bilibili"],
+                        "platforms": ["douyin", "bilibili", "xiaohongshu"],
                         "engines": {
                             "iesdouyinSsr": True,
                             "bilibiliApi": True,
+                            "xiaohongshuSsr": True,
                             "mp4HeaderProbe": True,
                             "ffmpeg": bool(find_ffmpeg()),
                             "ytDlp": bool(shutil.which("yt-dlp")),
                             "cookieConfigured": bool((settings.get("douyinCookie") or "").strip()),
                             "bilibiliCookieConfigured": bool((settings.get("bilibiliCookie") or "").strip()),
+                            "xiaohongshuCookieConfigured": bool((settings.get("xiaohongshuCookie") or "").strip()),
                         },
                         "downloadDir": settings["downloadDir"],
                     }
@@ -338,7 +358,7 @@ def make_handler(ctx: AppContext):
             if path == "/api/v1/parse":
                 raw_input = str(body.get("input") or body.get("url") or "").strip()
                 if not raw_input:
-                    self._send_error_json("请输入抖音或 B 站链接、分享口令或 BV 号", 400, "EMPTY_INPUT")
+                    self._send_error_json("请输入抖音、B 站或小红书链接、分享口令或 BV 号", 400, "EMPTY_INPUT")
                     return
                 page_raw = body.get("page")
                 page_num = int(page_raw) if str(page_raw or "").isdigit() and int(page_raw) >= 1 else None
@@ -358,7 +378,7 @@ def make_handler(ctx: AppContext):
                 else:
                     targets = [u for _, u in extract_mixed_links(str(body.get("input") or ""))]
                 if not targets:
-                    self._send_error_json("未在输入内容中识别到任何抖音或 B 站链接", 400, "EMPTY_INPUT")
+                    self._send_error_json("未在输入内容中识别到任何抖音、B 站或小红书链接", 400, "EMPTY_INPUT")
                     return
                 if len(targets) > 20:
                     targets = targets[:20]
@@ -435,6 +455,10 @@ def make_handler(ctx: AppContext):
                         patch["bilibiliCookie"] = ""
                     elif "bilibiliCookie" in patch and not str(patch.get("bilibiliCookie") or "").strip():
                         patch.pop("bilibiliCookie", None)
+                    if patch.get("clearXhsCookie"):
+                        patch["xiaohongshuCookie"] = ""
+                    elif "xiaohongshuCookie" in patch and not str(patch.get("xiaohongshuCookie") or "").strip():
+                        patch.pop("xiaohongshuCookie", None)
                     saved = save_settings(patch)
                     self._send_ok(public_settings(saved))
                 except Exception as exc:
@@ -514,19 +538,35 @@ def make_handler(ctx: AppContext):
             elif want_images:
                 images = item.get("images") or []
                 indices = body.get("imageIndices")
+                image_format = str(body.get("imageFormat") or "raw").lower()
                 allowed = set(int(i) for i in indices) if isinstance(indices, list) and indices else None
                 for img in images:
                     if allowed is not None and img.get("index") not in allowed:
                         continue
+                    chosen_url = img["url"]
+                    chosen_ext = img.get("ext") or "jpg"
+                    chosen_label = "图集原图"
+                    chosen_backups = list(img.get("fallbackUrls") or [])
+                    if image_format == "png" and img.get("pngUrl"):
+                        chosen_url = img["pngUrl"]
+                        chosen_ext = "png"
+                        chosen_label = "图集无损PNG"
+                        chosen_backups = [img["url"]] + chosen_backups
+                    elif image_format == "jpg" and img.get("jpgUrl"):
+                        chosen_url = img["jpgUrl"]
+                        chosen_ext = "jpg"
+                        chosen_label = "图集JPG"
+                        chosen_backups = [img["url"]] + chosen_backups
                     created.append(
                         ctx.downloader.enqueue_asset(
                             item=item,
-                            url=img["url"],
-                            label="图集原图",
+                            url=chosen_url,
+                            label=chosen_label,
                             media_type="images",
-                            ext=img.get("ext") or "jpg",
+                            ext=chosen_ext,
                             index=int(img.get("index") or 1),
-                            headers=img.get("headers") or CDN_HEADERS,
+                            headers=img.get("headers") or _proxy_headers_for_url(chosen_url),
+                            fallback_urls=chosen_backups,
                             custom_dir=custom_dir,
                             subfolder_by_author=subfolder,
                         )

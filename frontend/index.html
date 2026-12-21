@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
-  <title>澄影 · 抖音 / B 站无损原画下载器</title>
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=1.1.0">
-  <link rel="stylesheet" href="/css/tokens.css?v=1.1.0">
-  <link rel="stylesheet" href="/css/app.css?v=1.1.0">
+  <title>澄影 · 抖音 / B 站 / 小红书无损下载器</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=1.2.0">
+  <link rel="stylesheet" href="/css/tokens.css?v=1.2.0">
+  <link rel="stylesheet" href="/css/app.css?v=1.2.0">
 </head>
 <body>
   <header class="topbar">
@@ -63,7 +63,7 @@
     <section class="view" id="view-parse" role="tabpanel" aria-labelledby="tab-parse">
       <div class="hero" id="hero-block">
         <h1 class="hero-title">无损提取视频原始画质</h1>
-        <p class="hero-subtitle">自动识别抖音与 B 站链接，直连原始母版流与无损合流，零二次压缩。</p>
+        <p class="hero-subtitle">自动识别抖音、B 站与小红书链接，无水印直连原始母版与原图。</p>
       </div>
 
       <div class="composer-wrap">
@@ -75,12 +75,12 @@
                 <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
               </svg>
             </span>
-            <label class="sr-only" for="url-input">抖音或 B 站视频链接、口令或 BV 号</label>
+            <label class="sr-only" for="url-input">抖音、B 站或小红书链接、口令或 BV 号</label>
             <input
               type="text"
               id="url-input"
               class="composer-input"
-              placeholder="粘贴抖音口令、B 站链接、BV 号或作品 ID…"
+              placeholder="粘贴抖音口令、B 站链接、小红书分享文本或 BV 号…"
               autocomplete="off"
               spellcheck="false"
             >
@@ -93,11 +93,11 @@
           </div>
 
           <div id="batch-row" hidden>
-            <label class="sr-only" for="batch-input">批量粘贴抖音或 B 站链接</label>
+            <label class="sr-only" for="batch-input">批量粘贴多平台链接</label>
             <textarea
               id="batch-input"
               class="composer-textarea scroller"
-              placeholder="每行粘贴一条抖音口令 / 链接或 B 站链接 / BV 号（支持混贴，单次最多 20 条）…"
+              placeholder="每行粘贴一条抖音 / B 站 / 小红书链接或口令（支持混贴，单次最多 20 条）…"
               spellcheck="false"
             ></textarea>
             <div class="composer-row" style="justify-content: flex-end;">
@@ -118,7 +118,7 @@
             </span>
           </div>
           <div style="display: inline-flex; align-items: center; gap: 8px;">
-            <span style="font-size: 12px; color: var(--text-subtle);">支持抖音 / B 站 · 视频 / 多 P / 图集</span>
+            <span style="font-size: 12px; color: var(--text-subtle);">支持抖音 / B 站 / 小红书 · 图文 / 视频 / 多 P</span>
             <button type="button" class="link-btn" id="btn-toggle-batch" aria-pressed="false">批量模式</button>
           </div>
         </div>
@@ -183,7 +183,7 @@
   </main>
 
   <footer class="footer">
-    <span>澄影 PureDy · 抖音 / B 站 · 原始流直下，零重编码</span>
+    <span>澄影 PureDy · 抖音 / B 站 / 小红书 · 原始流直下，零重编码</span>
   </footer>
 
   <!-- ========== Settings Dialog ========== -->
@@ -269,6 +269,18 @@
       </div>
 
       <div class="field">
+        <div class="field-label">
+          <label for="set-xhs-cookie">小红书 Cookie（可选）</label>
+          <span id="xhs-cookie-badge" class="badge badge-neutral">未配置</span>
+        </div>
+        <textarea id="set-xhs-cookie" class="text-area" placeholder="留空保持不变；免登录已支持无水印原图与 4K 原画母版视频…" spellcheck="false"></textarea>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <span class="field-hint">仅在部分受限笔记无法免登录解析时填入。</span>
+          <button type="button" class="link-btn" id="btn-clear-xhs-cookie" hidden>清除已保存 Cookie</button>
+        </div>
+      </div>
+
+      <div class="field">
         <label class="field-label" for="set-proxy">HTTP 代理（可选）</label>
         <input type="text" id="set-proxy" class="text-input mono" placeholder="例如 http://127.0.0.1:7890" spellcheck="false">
       </div>
@@ -311,6 +323,6 @@
   <div id="toast-live" class="sr-only" aria-live="polite"></div>
   <div id="toast-region" class="toast-region" role="region" aria-label="通知消息" popover="manual"></div>
 
-  <script type="module" src="/js/app.js?v=1.1.0"></script>
+  <script type="module" src="/js/app.js?v=1.2.0"></script>
 </body>
 </html>

@@ -1,18 +1,20 @@
 from __future__ import annotations
 
-import re
 from typing import Literal
 
-from .bilibili.extractor import BILI_URL_PATTERN, BV_PATTERN, AV_PATTERN, extract_bili_urls
-from .douyin.extractor import URL_PATTERN as DY_URL_PATTERN, RAW_ID_PATTERN as DY_RAW_ID_PATTERN, extract_urls as extract_dy_urls
+from .bilibili.extractor import AV_PATTERN, BILI_URL_PATTERN, BV_PATTERN, extract_bili_urls
+from .douyin.extractor import RAW_ID_PATTERN as DY_RAW_ID_PATTERN, URL_PATTERN as DY_URL_PATTERN, extract_urls as extract_dy_urls
+from .xiaohongshu.extractor import XHS_URL_PATTERN, extract_xhs_urls
 
-Platform = Literal["douyin", "bilibili"]
+Platform = Literal["douyin", "bilibili", "xiaohongshu"]
 
 
 def detect_platform(text: str) -> Platform | None:
     raw = (text or "").strip()
     if not raw:
         return None
+    if XHS_URL_PATTERN.search(raw):
+        return "xiaohongshu"
     if BILI_URL_PATTERN.search(raw) or BV_PATTERN.search(raw) or AV_PATTERN.search(raw):
         return "bilibili"
     if DY_URL_PATTERN.search(raw) or DY_RAW_ID_PATTERN.match(raw):
@@ -21,7 +23,7 @@ def detect_platform(text: str) -> Platform | None:
 
 
 def extract_mixed_links(text: str) -> list[tuple[Platform, str]]:
-    """Extract unique (platform, target) entries from mixed Douyin + Bilibili text."""
+    """Extract unique (platform, target) entries from mixed Douyin + Bilibili + XHS text."""
     seen: set[str] = set()
     results: list[tuple[Platform, str]] = []
 
@@ -29,28 +31,25 @@ def extract_mixed_links(text: str) -> list[tuple[Platform, str]]:
     if not raw:
         return []
 
-    # Preserve order by scanning line by line first
-    for line in raw.splitlines():
-        line_s = line.strip()
-        if not line_s:
-            continue
-        for u in extract_bili_urls(line_s):
+    def scan(chunk: str) -> None:
+        for u in extract_xhs_urls(chunk):
+            if u not in seen:
+                seen.add(u)
+                results.append(("xiaohongshu", u))
+        for u in extract_bili_urls(chunk):
             if u not in seen:
                 seen.add(u)
                 results.append(("bilibili", u))
-        for u in extract_dy_urls(line_s):
+        for u in extract_dy_urls(chunk):
             if u not in seen:
                 seen.add(u)
                 results.append(("douyin", u))
 
+    for line in raw.splitlines():
+        line_s = line.strip()
+        if line_s:
+            scan(line_s)
     if not results:
-        for u in extract_bili_urls(raw):
-            if u not in seen:
-                seen.add(u)
-                results.append(("bilibili", u))
-        for u in extract_dy_urls(raw):
-            if u not in seen:
-                seen.add(u)
-                results.append(("douyin", u))
+        scan(raw)
 
     return results
