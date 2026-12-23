@@ -4,45 +4,46 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
-  <title>澄影 · 抖音 / B 站 / 小红书无损下载器</title>
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=1.2.0">
-  <link rel="stylesheet" href="/css/tokens.css?v=1.2.0">
-  <link rel="stylesheet" href="/css/app.css?v=1.2.0">
+  <title>澄影 PureDy · 多平台无损原画批量下载器</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=2.0.0">
+  <link rel="stylesheet" href="/css/tokens.css?v=2.0.0">
+  <link rel="stylesheet" href="/css/app.css?v=2.0.0">
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-inner">
-      <button type="button" class="brand" id="brand-home" aria-label="返回解析首页">
-        <span class="brand-mark" aria-hidden="true">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 3v12"></path>
-            <path d="m7 10 5 5 5-5"></path>
-            <path d="M5 20h14"></path>
-          </svg>
+      <div class="topbar-left">
+        <button type="button" class="brand" id="brand-home" aria-label="返回下载工作台">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3v12"></path>
+              <path d="m7 10 5 5 5-5"></path>
+              <path d="M5 20h14"></path>
+            </svg>
+          </span>
+          <span class="brand-name">澄影</span>
+          <span class="brand-tag">v2.0</span>
+        </button>
+        <span class="service-pill" id="service-pill" title="后端服务连接状态">
+          <span class="status-dot" id="backend-dot" aria-hidden="true"></span>
+          <span id="backend-status">连接中…</span>
         </span>
-        <span class="brand-name">澄影</span>
-        <span class="brand-tag">无损原画</span>
-      </button>
+      </div>
 
       <nav class="nav-tabs" role="tablist" aria-label="主视图切换">
-        <button type="button" role="tab" class="nav-tab" id="tab-parse" data-view="parse" aria-selected="true">
-          解析
-        </button>
-        <button type="button" role="tab" class="nav-tab" id="tab-queue" data-view="queue" aria-selected="false">
-          <span>队列</span>
+        <button type="button" role="tab" class="nav-tab" id="tab-download" data-view="download" aria-selected="true">
+          <span>下载</span>
           <span class="nav-badge" id="queue-badge" hidden>0</span>
         </button>
         <button type="button" role="tab" class="nav-tab" id="tab-history" data-view="history" aria-selected="false">
-          历史
+          <span>历史</span>
         </button>
       </nav>
 
       <div class="topbar-actions">
-        <button type="button" class="icon-btn" id="btn-open-dir" title="打开下载目录" aria-label="打开下载目录">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
-          </svg>
-        </button>
+        <span class="cookie-pill" id="cookie-status-wrap" hidden>
+          <span id="cookie-status-text">Cookie</span>
+        </span>
         <button type="button" class="icon-btn" id="btn-settings" title="设置" aria-label="打开设置">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="3"></circle>
@@ -59,132 +60,176 @@
   </header>
 
   <main class="main">
-    <!-- ========== Parse View ========== -->
-    <section class="view" id="view-parse" role="tabpanel" aria-labelledby="tab-parse">
-      <div class="hero" id="hero-block">
-        <h1 class="hero-title">无损提取视频原始画质</h1>
-        <p class="hero-subtitle">自动识别抖音、B 站与小红书链接，无水印直连原始母版与原图。</p>
-      </div>
-
-      <div class="composer-wrap">
-        <form class="composer" id="parse-form" novalidate>
-          <div class="composer-row" id="single-row">
-            <span class="composer-icon" aria-hidden="true">
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
-                <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
-              </svg>
-            </span>
-            <label class="sr-only" for="url-input">抖音、B 站或小红书链接、口令或 BV 号</label>
-            <input
-              type="text"
-              id="url-input"
-              class="composer-input"
-              placeholder="粘贴抖音口令、B 站链接、小红书分享文本或 BV 号…"
-              autocomplete="off"
-              spellcheck="false"
-            >
-            <span class="detected-chip" id="detected-platform" hidden></span>
-            <div class="composer-actions">
-              <button type="button" class="btn btn-ghost btn-sm" id="btn-clear-input" hidden>清除</button>
-              <button type="button" class="btn btn-sm" id="btn-paste">粘贴</button>
-              <button type="submit" class="btn btn-primary" id="btn-parse-submit">解析</button>
+    <!-- ========== Download Workbench (Fused Batch Parse + Queue) ========== -->
+    <section class="view view-download" id="view-download" role="tabpanel" aria-labelledby="tab-download">
+      <div class="workspace">
+        <!-- Left Column: Paste Links + Parsed Results -->
+        <div class="workspace-left">
+          <section class="panel paste-card" aria-label="批量粘贴链接">
+            <div class="panel-head">
+              <div class="panel-head-title">
+                <h1 class="panel-title">粘贴链接</h1>
+                <span class="detect-summary" id="batch-detect-summary">抖音 · B 站 · 小红书 · INS</span>
+              </div>
+              <div class="panel-head-actions">
+                <button type="button" class="btn btn-ghost btn-xs" id="btn-paste">粘贴</button>
+                <button type="button" class="btn btn-ghost btn-xs" id="btn-batch-clear" hidden>清空</button>
+              </div>
             </div>
-          </div>
 
-          <div id="batch-row" hidden>
-            <label class="sr-only" for="batch-input">批量粘贴多平台链接</label>
-            <textarea
-              id="batch-input"
-              class="composer-textarea scroller"
-              placeholder="每行粘贴一条抖音 / B 站 / 小红书链接或口令（支持混贴，单次最多 20 条）…"
-              spellcheck="false"
-            ></textarea>
-            <div class="composer-row" style="justify-content: flex-end;">
-              <button type="button" class="btn btn-ghost btn-sm" id="btn-batch-clear">清空</button>
-              <button type="submit" class="btn btn-primary" id="btn-batch-submit">批量解析</button>
+            <form class="paste-form" id="batch-form" novalidate>
+              <label class="sr-only" for="batch-input">批量粘贴抖音、B 站、小红书或 Instagram 链接</label>
+              <textarea
+                id="batch-input"
+                class="paste-textarea scroller"
+                placeholder="每行粘贴一条链接、分享口令或 BV 号（支持抖音 / B 站 / 小红书 / INS 混贴，单次最多 50 条）…"
+                spellcheck="false"
+              ></textarea>
+
+              <div class="inline-alert" id="parse-error" role="alert" hidden></div>
+
+              <div class="paste-foot">
+                <div class="paste-meta">
+                  <span class="quality-lock-pill">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                      <path d="m9 12 2 2 4-4"></path>
+                    </svg>
+                    <span>默认最高无损画质</span>
+                  </span>
+                  <kbd class="kbd-hint" title="快捷键提交">Ctrl+Enter</kbd>
+                </div>
+
+                <div class="paste-actions">
+                  <button type="button" class="btn btn-danger btn-sm" id="btn-parse-stop" hidden>停止</button>
+                  <button type="button" class="btn" id="btn-parse-only">仅解析</button>
+                  <button type="submit" class="btn btn-primary" id="btn-parse-download">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M12 3v12"></path>
+                      <path d="m7 10 5 5 5-5"></path>
+                      <path d="M5 20h14"></path>
+                    </svg>
+                    <span>一键解析并下载</span>
+                  </button>
+                </div>
+              </div>
+            </form>
+          </section>
+
+          <section class="panel parsed-card" aria-label="解析清单">
+            <div class="parse-progress-track" id="parse-progress-wrap" hidden>
+              <div class="parse-progress-fill" id="parse-progress-fill"></div>
             </div>
+            <div class="panel-head">
+              <div class="panel-head-title">
+                <h2 class="panel-title">解析清单</h2>
+                <span class="panel-count" id="parsed-summary"></span>
+              </div>
+              <div class="panel-head-actions">
+                <button type="button" class="btn btn-primary btn-xs" id="btn-parsed-dl-all" hidden>全部下载</button>
+                <button type="button" class="btn btn-ghost btn-xs" id="btn-parsed-clear" hidden>清空</button>
+              </div>
+            </div>
+            <div class="panel-scroll scroller" id="parsed-content"></div>
+          </section>
+        </div>
+
+        <!-- Right Column: Live Download Queue + 4 Action Tiles -->
+        <div class="workspace-right">
+          <section class="panel queue-card" aria-label="下载队列">
+            <div class="panel-head queue-head">
+              <div class="panel-head-title">
+                <h2 class="panel-title">队列</h2>
+                <span class="panel-count" id="queue-summary"></span>
+                <span class="speed-pill" id="queue-speed" hidden></span>
+              </div>
+              <div class="filter-pills" role="group" aria-label="队列状态筛选">
+                <button type="button" class="pill-btn active" data-filter="all">全部</button>
+                <button type="button" class="pill-btn" data-filter="active">进行中</button>
+                <button type="button" class="pill-btn" data-filter="completed">已完成</button>
+                <button type="button" class="pill-btn" data-filter="failed">异常</button>
+              </div>
+            </div>
+            <div class="panel-scroll scroller" id="queue-content"></div>
+          </section>
+
+          <div class="queue-dock" role="toolbar" aria-label="队列快捷操作">
+            <button type="button" class="dock-tile" id="btn-dock-pause" disabled>
+              <span class="dock-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="6" y="4" width="4" height="16" rx="1"></rect>
+                  <rect x="14" y="4" width="4" height="16" rx="1"></rect>
+                </svg>
+              </span>
+              <span class="dock-label">全部暂停</span>
+              <span class="dock-sub" id="dock-pause-sub">无活跃任务</span>
+            </button>
+
+            <button type="button" class="dock-tile" id="btn-dock-resume" disabled>
+              <span class="dock-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <polygon points="6 4 20 12 6 20 6 4"></polygon>
+                </svg>
+              </span>
+              <span class="dock-label">全部继续</span>
+              <span class="dock-sub" id="dock-resume-sub">无暂停任务</span>
+            </button>
+
+            <button type="button" class="dock-tile" id="btn-dock-clear" disabled>
+              <span class="dock-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="3 6 5 6 21 6"></polyline>
+                  <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+                  <path d="M10 11v6"></path>
+                  <path d="M14 11v6"></path>
+                  <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
+                </svg>
+              </span>
+              <span class="dock-label">清理已完成</span>
+              <span class="dock-sub" id="dock-clear-sub">0 条可清理</span>
+            </button>
+
+            <button type="button" class="dock-tile" id="btn-dock-dir">
+              <span class="dock-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+                </svg>
+              </span>
+              <span class="dock-label">打开目录</span>
+              <span class="dock-sub">本地下载文件夹</span>
+            </button>
           </div>
-        </form>
-
-        <div class="composer-meta">
-          <div class="composer-hints">
-            <span class="hint-dot">
-              <span class="status-dot" id="backend-dot" aria-hidden="true"></span>
-              <span id="backend-status">正在连接服务…</span>
-            </span>
-            <span class="hint-dot" id="cookie-status-wrap" hidden>
-              <span id="cookie-status-text">Cookie 已配置</span>
-            </span>
-          </div>
-          <div style="display: inline-flex; align-items: center; gap: 8px;">
-            <span style="font-size: 12px; color: var(--text-subtle);">支持抖音 / B 站 / 小红书 · 图文 / 视频 / 多 P</span>
-            <button type="button" class="link-btn" id="btn-toggle-batch" aria-pressed="false">批量模式</button>
-          </div>
-        </div>
-
-        <div class="inline-alert" id="parse-error" role="alert" hidden></div>
-      </div>
-
-      <!-- Loading Skeleton -->
-      <div class="skeleton-card" id="parse-skeleton" hidden aria-hidden="true">
-        <div class="skel" style="block-size: 320px;"></div>
-        <div style="display:flex;flex-direction:column;gap:14px;">
-          <div class="skel" style="block-size: 24px; inline-size: 42%;"></div>
-          <div class="skel" style="block-size: 48px; inline-size: 92%;"></div>
-          <div class="skel" style="block-size: 62px;"></div>
-          <div class="skel" style="block-size: 62px;"></div>
-          <div class="skel" style="block-size: 42px; inline-size: 56%; margin-block-start: auto;"></div>
         </div>
       </div>
-
-      <!-- Parsed Single Result -->
-      <div class="inspector-shell" id="result-container" hidden></div>
-
-      <!-- Batch Results -->
-      <div class="batch-panel" id="batch-container" hidden></div>
-
-      <!-- Recent history quick strip on empty landing -->
-      <div class="recent-strip" id="recent-strip" hidden></div>
-    </section>
-
-    <!-- ========== Queue View ========== -->
-    <section class="view" id="view-queue" role="tabpanel" aria-labelledby="tab-queue" hidden>
-      <div class="toolbar-row">
-        <div class="filter-pills" role="group" aria-label="任务状态筛选">
-          <button type="button" class="pill-btn active" data-filter="all">全部</button>
-          <button type="button" class="pill-btn" data-filter="active">进行中</button>
-          <button type="button" class="pill-btn" data-filter="completed">已完成</button>
-          <button type="button" class="pill-btn" data-filter="failed">异常 / 暂停</button>
-        </div>
-        <div style="display: inline-flex; gap: 8px; flex-wrap: wrap;">
-          <button type="button" class="btn btn-sm" id="btn-queue-open-dir">打开目录</button>
-          <button type="button" class="btn btn-sm" id="btn-queue-clear">清理已完成</button>
-        </div>
-      </div>
-      <div id="queue-content"></div>
     </section>
 
     <!-- ========== History View ========== -->
-    <section class="view" id="view-history" role="tabpanel" aria-labelledby="tab-history" hidden>
-      <div class="toolbar-row">
-        <search class="search-form">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="11" cy="11" r="8"></circle>
-            <path d="m21 21-4.3-4.3"></path>
-          </svg>
-          <label class="sr-only" for="history-search">搜索历史记录</label>
-          <input type="search" id="history-search" class="search-input" placeholder="按标题、作者或 ID 搜索…">
-        </search>
-        <button type="button" class="btn btn-sm" id="btn-history-clear">清空历史</button>
+    <section class="view view-history" id="view-history" role="tabpanel" aria-labelledby="tab-history" hidden>
+      <div class="panel history-panel">
+        <div class="panel-head history-head">
+          <div class="history-controls">
+            <search class="search-form">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="8"></circle>
+                <path d="m21 21-4.3-4.3"></path>
+              </svg>
+              <label class="sr-only" for="history-search">搜索历史记录</label>
+              <input type="search" id="history-search" class="search-input" placeholder="按标题、作者或 ID 搜索…">
+            </search>
+            <div class="filter-pills" role="group" aria-label="按平台筛选历史">
+              <button type="button" class="pill-btn active" data-hist-platform="all">全部</button>
+              <button type="button" class="pill-btn" data-hist-platform="douyin">抖音</button>
+              <button type="button" class="pill-btn" data-hist-platform="bilibili">B 站</button>
+              <button type="button" class="pill-btn" data-hist-platform="xiaohongshu">小红书</button>
+              <button type="button" class="pill-btn" data-hist-platform="instagram">INS</button>
+            </div>
+          </div>
+          <button type="button" class="btn btn-sm" id="btn-history-clear">清空历史</button>
+        </div>
+        <div class="panel-scroll scroller" id="history-content"></div>
       </div>
-      <div id="history-content"></div>
     </section>
   </main>
-
-  <footer class="footer">
-    <span>澄影 PureDy · 抖音 / B 站 / 小红书 · 原始流直下，零重编码</span>
-  </footer>
 
   <!-- ========== Settings Dialog ========== -->
   <dialog id="settings-dialog" class="modal" closedby="any" aria-labelledby="settings-title">
@@ -201,7 +246,7 @@
       <div class="field">
         <label class="field-label" for="set-download-dir">保存目录</label>
         <input type="text" id="set-download-dir" class="text-input mono" spellcheck="false" autofocus>
-        <span class="field-hint">支持绝对路径，不存在时自动创建。</span>
+        <span class="field-hint">支持绝对路径，不存在时自动创建。视频与图文默认以最高无损原画直出。</span>
       </div>
 
       <div class="field-row">
@@ -217,14 +262,6 @@
       </div>
 
       <hr class="divider">
-
-      <div class="switch-row">
-        <div class="switch-text">
-          <label class="switch-title" for="set-prefer-lossless">默认选中最高无损原画</label>
-          <span class="field-hint">优先匹配字节 TOS 未转码原始母版流（无水印）</span>
-        </div>
-        <input type="checkbox" id="set-prefer-lossless">
-      </div>
 
       <div class="switch-row">
         <div class="switch-text">
@@ -281,8 +318,21 @@
       </div>
 
       <div class="field">
+        <div class="field-label">
+          <label for="set-ig-cookie">Instagram Cookie（可选）</label>
+          <span id="ig-cookie-badge" class="badge badge-neutral">未配置</span>
+        </div>
+        <textarea id="set-ig-cookie" class="text-area" placeholder="留空保持不变；免登录已支持公开 Reels 1080P60 无损合流与最高清原图…" spellcheck="false"></textarea>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <span class="field-hint">仅在年龄限制、私密帖或触发登录墙时填入（含 <code>sessionid</code>）。</span>
+          <button type="button" class="link-btn" id="btn-clear-ig-cookie" hidden>清除已保存 Cookie</button>
+        </div>
+      </div>
+
+      <div class="field">
         <label class="field-label" for="set-proxy">HTTP 代理（可选）</label>
-        <input type="text" id="set-proxy" class="text-input mono" placeholder="例如 http://127.0.0.1:7890" spellcheck="false">
+        <input type="text" id="set-proxy" class="text-input mono" placeholder="例如 http://127.0.0.1:7897（留空时 INS 自动读取系统代理）" spellcheck="false">
+        <span class="field-hint">留空时解析 Instagram 会自动识别系统代理；填入后全平台统一走该代理。</span>
       </div>
 
       <hr class="divider">
@@ -299,7 +349,7 @@
     </div>
   </dialog>
 
-  <!-- ========== Confirm Clear History Dialog ========== -->
+  <!-- ========== Confirm Dialog ========== -->
   <dialog id="confirm-dialog" class="modal modal-sm" closedby="any" aria-labelledby="confirm-title">
     <div class="modal-head">
       <h1 id="confirm-title" class="modal-title">确认操作</h1>
@@ -323,6 +373,6 @@
   <div id="toast-live" class="sr-only" aria-live="polite"></div>
   <div id="toast-region" class="toast-region" role="region" aria-label="通知消息" popover="manual"></div>
 
-  <script type="module" src="/js/app.js?v=1.2.0"></script>
+  <script type="module" src="/js/app.js?v=2.0.0"></script>
 </body>
 </html>

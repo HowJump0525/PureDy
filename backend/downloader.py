@@ -13,7 +13,7 @@ from typing import Any
 
 import httpx
 
-from .config import load_settings
+from .config import load_settings, resolve_effective_proxy
 from .douyin.client import CDN_HEADERS
 from .ffmpeg_util import mux_lossless_mp4
 from .storage import Storage
@@ -26,7 +26,7 @@ def sanitize_filename(name: str, max_len: int = 80) -> str:
     cleaned = INVALID_CHARS.sub("_", (name or "").strip())
     cleaned = MULTISPACE.sub(" ", cleaned).strip(" ._")
     if not cleaned:
-        return "douyin_media"
+        return "puredy_media"
     if len(cleaned) > max_len:
         cleaned = cleaned[:max_len].rstrip(" ._")
     return cleaned
@@ -172,6 +172,7 @@ class DownloadManager:
         stream: dict[str, Any],
         custom_dir: str = "",
         subfolder_by_author: bool = False,
+        index: int | None = None,
     ) -> dict[str, Any]:
         settings = load_settings()
         base_dir = Path(custom_dir.strip() or settings["downloadDir"]).expanduser()
@@ -185,6 +186,7 @@ class DownloadManager:
             item["awemeId"],
             quality_slug,
             stream.get("ext") or "mp4",
+            index=index,
         )
         target_path = unique_target_path(base_dir, filename)
         task_id = uuid.uuid4().hex[:12]
@@ -287,10 +289,9 @@ class DownloadManager:
         self._pool.submit(self._run_task, task_id)
 
     def pause_task(self, task_id: str) -> dict[str, Any] | None:
-        with self._lock:
-            if task_id in self._active:
-                self._signals[task_id] = "pause"
-                return self.storage.update_task(task_id, status="paused", speedBps=0)
+        with self._queue_cond:
+            self._signals[task_id] = "pause"
+            self._queue_cond.notify_all()
         task = self.storage.update_task(task_id, status="paused", speedBps=0)
         self._emit_task(task)
         return task
@@ -306,14 +307,33 @@ class DownloadManager:
         self._submit(task_id)
         return task
 
+    def pause_all(self) -> int:
+        tasks = self.storage.list_tasks(limit=500)
+        count = 0
+        for t in tasks:
+            if t["status"] in ("queued", "downloading"):
+                if self.pause_task(t["id"]):
+                    count += 1
+        return count
+
+    def resume_all(self) -> int:
+        tasks = self.storage.list_tasks(limit=500)
+        count = 0
+        for t in reversed(tasks):
+            if t["status"] in ("paused", "failed"):
+                if self.resume_task(t["id"]):
+                    count += 1
+        return count
+
     def cancel_task(self, task_id: str) -> dict[str, Any] | None:
         internal = self.storage.get_task_internal(task_id)
         if not internal:
             return None
-        with self._lock:
-            if task_id in self._active:
-                self._signals[task_id] = "cancel"
-        if internal.get("savePath") and task_id not in self._active:
+        with self._queue_cond:
+            is_active = task_id in self._active
+            self._signals[task_id] = "cancel"
+            self._queue_cond.notify_all()
+        if internal.get("savePath") and not is_active:
             p = Path(internal["savePath"])
             for cand in (
                 p.with_name(p.name + ".part"),
@@ -334,6 +354,7 @@ class DownloadManager:
             while True:
                 sig = self._signals.get(task_id)
                 if sig in ("pause", "cancel"):
+                    self._signals.pop(task_id, None)
                     return False
                 self._sem_limit = max(1, min(8, int(load_settings().get("maxConcurrent", 3))))
                 if len(self._active) < self._sem_limit:
@@ -359,7 +380,7 @@ class DownloadManager:
             target.parent.mkdir(parents=True, exist_ok=True)
             meta = internal.get("_meta") or {}
             is_dash = bool(meta.get("isDash") and meta.get("audioUrl"))
-            proxy = settings.get("proxyUrl") or None
+            proxy = resolve_effective_proxy(settings, prefer_system_proxy=(internal.get("platform") == "instagram"))
             timeout = httpx.Timeout(connect=15.0, read=60.0, write=30.0, pool=15.0)
             url = internal["sourceUrl"]
             fallback_url = meta.get("fallbackUrl") or ""

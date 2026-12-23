@@ -61,6 +61,7 @@ async function request(path, options = {}) {
 
 export const api = {
   health: () => request("/api/v1/health"),
+  extractLinks: (input) => request("/api/v1/links/extract", { method: "POST", body: JSON.stringify({ input }) }),
   parse: (input, page = null) =>
     request("/api/v1/parse", {
       method: "POST",
@@ -71,6 +72,8 @@ export const api = {
   listTasks: () => request("/api/v1/tasks"),
   pauseTask: (id) => request(`/api/v1/tasks/${encodeURIComponent(id)}/pause`, { method: "POST" }),
   resumeTask: (id) => request(`/api/v1/tasks/${encodeURIComponent(id)}/resume`, { method: "POST" }),
+  pauseAllTasks: () => request("/api/v1/tasks/pause-all", { method: "POST" }),
+  resumeAllTasks: () => request("/api/v1/tasks/resume-all", { method: "POST" }),
   cancelTask: (id) => request(`/api/v1/tasks/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
   deleteTask: (id, deleteFile = false) =>
     request(`/api/v1/tasks/${encodeURIComponent(id)}?deleteFile=${deleteFile ? "true" : "false"}`, {

@@ -1,8 +1,14 @@
-# 澄影 PureDy · 抖音 / B 站 / 小红书无损下载器
+# 澄影 PureDy · 抖音 / B 站 / 小红书 / Instagram 无损下载器
 
-克制、零广告、字节级无损直出的 **抖音 / B 站 / 小红书** 视频、图文、实况与多 P 下载器。统一智能识别输入框自动区分平台，前后端采用 REST API v1 + SSE 实时事件流契约，默认同源一键启动，也支持独立单文件 EXE 与前后端分离部署。
+克制、零广告、字节级无损直出的 **抖音 / B 站 / 小红书 / Instagram** 视频、图文、实况与多 P 下载器。统一智能识别输入框自动区分平台，前后端采用 REST API v1 + SSE 实时事件流契约，默认同源一键启动，也支持独立单文件 EXE 与前后端分离部署。
 
 ## 核心特点
+
+- **Instagram 无损无水印 Reels 视频 & 最高清图文**：
+  - 自动识别 `instagram.com/reel/...`、`instagram.com/p/...`、`instagram.com/tv/...`、`instagram.com/share/...` 与 `instagr.am` 短链，支持从聊天转发文本中直接提取，免登录解析公开作品。
+  - **Reels / 视频**：自动解析 `video_dash_manifest` MPD 流并匹配最高分辨率/高帧率原流（实测可达 **1080×1920 60fps**），通过内置 `ffmpeg` 流复制无损合流 (`-c copy -movflags +faststart`)；同时探测 `video_versions` 单文件直出 MP4，兼顾最高原画与浏览器即时预览。
+  - **图文 / 轮播图集**：从 `image_versions2` 自动筛选**未裁剪、无缩放上限**的最高清原图（实测可达 **3072×4096** 原始分辨率），支持图片与视频混排轮播帖逐项勾选下载。
+  - **系统代理智能适配**：留空代理设置时，解析与下载 Instagram 会自动读取系统代理（Windows 注册表 / 环境变量），也可在设置中手动配置代理与可选 Instagram Cookie。
 
 - **抖音真正无损原画母版**：自动探测 `aweme.snssdk.com/aweme/v1/play/?ratio=default`，直接命中字节 TOS **未转码原始母版路径 (`tos-cn-v-*`)**，保留原始分辨率（最高 4K）、帧率与高码率，全程无水印、零二次重编码；内置多镜像与 `UA` 切换自动重试，避免空响应失败。
 - **小红书无水印无损图文 & 4K 原画母版视频**：
@@ -15,7 +21,10 @@
   - 在设置中填入 B 站 Cookie（含 `SESSDATA`）后，自动切换 WBI 签名接口解锁 `1080P+`、`1080P60`、`4K`、`8K`、`HDR`、`杜比视界` 与 `Hi-Res FLAC` 无损音轨。
 - **零依赖 MP4 Box 元数据探测**：无需额外安装 `ffprobe`，轻量化 Range 请求解析抖音与小红书 MP4 `moov` 原子，精确展示每档流分辨率、编码（H.264 / HEVC / AV1）、帧率、码率、音轨与文件大小。
 - **高可靠下载引擎**：多线程并发队列、`.part` 断点续传（含 DASH 分段续传）、多镜像自动回退与空包校验、原子重命名、魔数校验、可选 SHA-256 校验、SSE 实时进度与剩余时间估算。
-- **统一极简双主题 UI**：单输入框智能识别抖音、B 站与小红书，支持三平台混贴批量解析、共用队列/历史/设置；常规窗口尺寸下无多余横/纵滚动条。
+- **v2.0 批量直下双栏工作台**：
+  - 彻底移除单条模式与手动画质选择，默认采用批量粘贴输入框（支持四平台混贴，单次最多 50 条）并锁定最高无损画质。
+  - **一键解析并下载（默认）+ 仅解析**：逐条流式解析，每完成一条立即以最高无损原画/原图推送至右侧下载队列；也可先点击「仅解析」检视清单后按需或一键全部下载。
+  - **解析与队列同屏融合**：顶部居中仅保留「下载 | 历史」双视图切换；下载页左栏上下排布「粘贴链接 + 解析清单」，右栏排布「实时队列 + 四格快捷操作栏（全部暂停 / 全部继续 / 清理已完成 / 打开目录）」，常规桌面窗口无多余外层滚动条。
 
 ## 设计与开源参考
 
@@ -28,15 +37,15 @@
 ### 方式一：独立运行 EXE（推荐，无需安装 Python）
 
 直接双击 **`dist/PureDy.exe`**（约 19.5 MB，单文件免安装）：
-- 无黑框控制台，自动以独立应用窗口（优先 Edge / Chrome `--app` 模式，否则默认浏览器）打开界面
-- 右下角系统托盘常驻，支持「打开窗口 / 在浏览器中打开 / 打开下载目录 / 退出程序」
+- 无黑框控制台，直接以 **原生 WebView2 独立桌面窗口** 运行（不依赖浏览器标签页、无 Edge 账号登录/同步弹窗），默认居中适配桌面比例
+- 右下角系统托盘常驻，点击窗口关闭键自动最小化至托盘不中断下载，支持「打开窗口 / 在浏览器中打开 / 打开下载目录 / 退出程序」
 - 自动在 `PureDy.exe` 同级目录生成 `data/` 与 `downloads/`，移动 EXE 即可便携使用
-- 重复双击会自动唤起已运行实例界面，不重复启动进程
+- 重复双击会自动唤起并置前已运行的原生窗口，不重复启动进程
 
 如需自行重新打包，双击 **`build_exe.bat`** 或执行：
 
 ```bash
-pip install -U httpx pyinstaller pystray pillow
+pip install -U httpx imageio-ffmpeg pywebview pyinstaller pystray pillow
 python -m PyInstaller --noconfirm --clean puredy.spec
 ```
 
@@ -64,10 +73,13 @@ python run.py --host 0.0.0.0 --port 8765 --no-browser --no-tray
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | `GET` | `/api/v1/health` | 健康检查与可用引擎状态 |
+| `POST` | `/api/v1/links/extract` | 从混贴文本中去重提取四平台链接（最多 50 条） |
 | `POST` | `/api/v1/parse` | 单条解析（支持完整分享口令、短链、长链、纯 ID） |
-| `POST` | `/api/v1/parse/batch` | 批量解析（最多 20 条） |
-| `POST` | `/api/v1/downloads` | 创建下载任务（视频 / 图集 / 实况 / 封面 / 原声） |
+| `POST` | `/api/v1/parse/batch` | 批量解析（最多 50 条） |
+| `POST` | `/api/v1/downloads` | 创建下载任务（默认锁定最高无损画质 / 无水印原图） |
 | `GET` | `/api/v1/tasks` | 获取下载任务队列 |
+| `POST` | `/api/v1/tasks/pause-all` | 一键暂停全部进行中/排队任务 |
+| `POST` | `/api/v1/tasks/resume-all` | 一键继续/重试全部暂停或失败任务 |
 | `POST` | `/api/v1/tasks/{id}/pause` | 暂停任务 |
 | `POST` | `/api/v1/tasks/{id}/resume` | 继续或重试任务（支持 Range 断点续传） |
 | `POST` | `/api/v1/tasks/{id}/cancel` | 取消任务 |
@@ -111,7 +123,8 @@ python run.py --host 0.0.0.0 --port 8765 --no-browser --no-tray
 │   ├── server.py           # REST API v1 + 双平台 Range 代理 + 静态托管
 │   ├── douyin/             # 抖音解析器（ttwid + SSR + 多镜像 + Cookie + yt-dlp）
 │   ├── bilibili/           # B 站解析器（WBI + try_look DASH + 多P + durl）
-│   └── xiaohongshu/        # 小红书解析器（H5/Web SSR + originVideoKey + 原图/实况）
+│   ├── xiaohongshu/        # 小红书解析器（H5/Web SSR + originVideoKey + 原图/实况）
+│   └── instagram/          # Instagram 解析器（Web SSR + DASH 无损合流 + 最高清图集 + yt-dlp）
 └── frontend/
     ├── index.html          # 语义化 HTML5 结构
     ├── css/tokens.css      # 深浅双主题设计令牌

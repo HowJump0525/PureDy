@@ -1,8 +1,8 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-echo [1/2] 安装打包依赖 (pyinstaller / pystray / pillow / httpx / imageio-ffmpeg)...
-python -m pip install -q --upgrade httpx imageio-ffmpeg pyinstaller pystray pillow
+echo [1/2] 安装打包依赖 (pyinstaller / pywebview / pystray / pillow / httpx / imageio-ffmpeg)...
+python -m pip install -q --upgrade httpx imageio-ffmpeg pywebview pyinstaller pystray pillow
 if errorlevel 1 (
     echo 依赖安装失败，请检查 Python 和网络环境。
     pause

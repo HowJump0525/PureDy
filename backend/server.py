@@ -20,7 +20,7 @@ import httpx
 
 from .bilibili.client import BILI_HEADERS, fetch_bilibili_item
 from .bilibili.extractor import resolve_bili_link
-from .config import BUNDLE_ROOT, load_settings, public_settings, save_settings
+from .config import BUNDLE_ROOT, load_settings, public_settings, resolve_effective_proxy, save_settings
 from .douyin.client import (
     CDN_HEADERS,
     fetch_share_item,
@@ -32,13 +32,16 @@ from .douyin.client import (
 from .douyin.extractor import resolve_link
 from .downloader import DownloadManager, EventHub
 from .ffmpeg_util import find_ffmpeg
+from .instagram.client import IG_HEADERS, fetch_ig_item
+from .instagram.extractor import resolve_ig_link
 from .providers import detect_platform, extract_mixed_links
 from .storage import Storage
 from .xiaohongshu.client import XHS_HEADERS, fetch_xhs_item
 from .xiaohongshu.extractor import resolve_xhs_link
 
 FRONTEND_DIR = BUNDLE_ROOT / "frontend"
-APP_VERSION = "1.2.0"
+APP_VERSION = "2.0.0"
+MAX_BATCH_LINKS = 50
 
 # Strict allowlist for media preview proxy to prevent SSRF
 ALLOWED_PROXY_SUFFIXES = (
@@ -66,14 +69,22 @@ ALLOWED_PROXY_SUFFIXES = (
     ".xhscdn.com",
     ".xiaohongshu.com",
     ".xhslink.com",
+    # Instagram / Meta CDN
+    ".cdninstagram.com",
+    ".fbcdn.net",
+    ".instagram.com",
+    ".instagr.am",
 )
 
 BILI_HOST_SUFFIXES = (".bilivideo.com", ".bilivideo.cn", ".bilibili.com", ".hdslb.com", ".biliapi.net", ".akamaized.net")
 XHS_HOST_SUFFIXES = (".xhscdn.com", ".xiaohongshu.com", ".xhslink.com")
+IG_HOST_SUFFIXES = (".cdninstagram.com", ".fbcdn.net", ".instagram.com", ".instagr.am")
 
 
 def _proxy_headers_for_url(url: str) -> dict[str, str]:
     host = (urlparse(url).hostname or "").lower()
+    if any(host == suf.lstrip(".") or host.endswith(suf) for suf in IG_HOST_SUFFIXES):
+        return dict(IG_HEADERS)
     if any(host == suf.lstrip(".") or host.endswith(suf) for suf in XHS_HOST_SUFFIXES):
         return dict(XHS_HEADERS)
     if any(host == suf.lstrip(".") or host.endswith(suf) for suf in BILI_HOST_SUFFIXES):
@@ -133,12 +144,13 @@ class AppContext:
         self.storage = Storage()
         self.hub = EventHub()
         self.downloader = DownloadManager(self.storage, self.hub)
+        self.on_show_window: Any = None
         self._cache_lock = threading.Lock()
         self._parse_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 
-    def get_http_client(self, timeout: float = 15.0) -> httpx.Client:
+    def get_http_client(self, timeout: float = 15.0, prefer_system_proxy: bool = False) -> httpx.Client:
         settings = load_settings()
-        proxy = settings.get("proxyUrl") or None
+        proxy = resolve_effective_proxy(settings, prefer_system_proxy=prefer_system_proxy)
         return httpx.Client(
             timeout=httpx.Timeout(timeout, connect=10.0),
             proxy=proxy,
@@ -149,7 +161,38 @@ class AppContext:
         settings = load_settings()
         platform = detect_platform(raw_input)
         if not platform:
-            raise ValueError("未识别到有效的抖音、B 站或小红书链接 / 作品 ID / BV 号")
+            raise ValueError("未识别到有效的抖音、B 站、小红书或 Instagram 链接 / 作品 ID / BV 号")
+
+        if platform == "instagram":
+            ig_cookie = settings.get("instagramCookie") or ""
+            explicit_proxy = bool((settings.get("proxyUrl") or "").strip())
+            ig_proxy = resolve_effective_proxy(settings, prefer_system_proxy=True) or ""
+            use_ytdlp = bool(settings.get("useYtDlpFallback", True))
+
+            def _run_ig(use_sys_proxy: bool) -> dict[str, Any]:
+                eff_proxy = ig_proxy if use_sys_proxy else ""
+                with self.get_http_client(timeout=20.0, prefer_system_proxy=use_sys_proxy) as client:
+                    resolved = resolve_ig_link(raw_input, client)
+                    return fetch_ig_item(
+                        client,
+                        shortcode=resolved.shortcode,
+                        resolved_url=resolved.resolved_url,
+                        user_cookie=ig_cookie,
+                        use_ytdlp_fallback=use_ytdlp,
+                        proxy_url=eff_proxy,
+                    )
+
+            try:
+                item_dict = _run_ig(True)
+            except (httpx.ProxyError, httpx.ConnectError):
+                if explicit_proxy or not ig_proxy:
+                    raise
+                item_dict = _run_ig(False)
+
+            with self._cache_lock:
+                self._parse_cache[item_dict["awemeId"]] = (time.time(), item_dict)
+            self.storage.save_history(item_dict)
+            return item_dict
 
         with self.get_http_client(timeout=18.0) as client:
             if platform == "xiaohongshu":
@@ -288,17 +331,19 @@ def make_handler(ctx: AppContext):
                         "appName": "PureDy",
                         "status": "ready",
                         "version": APP_VERSION,
-                        "platforms": ["douyin", "bilibili", "xiaohongshu"],
+                        "platforms": ["douyin", "bilibili", "xiaohongshu", "instagram"],
                         "engines": {
                             "iesdouyinSsr": True,
                             "bilibiliApi": True,
                             "xiaohongshuSsr": True,
+                            "instagramSsr": True,
                             "mp4HeaderProbe": True,
                             "ffmpeg": bool(find_ffmpeg()),
                             "ytDlp": bool(shutil.which("yt-dlp")),
                             "cookieConfigured": bool((settings.get("douyinCookie") or "").strip()),
                             "bilibiliCookieConfigured": bool((settings.get("bilibiliCookie") or "").strip()),
                             "xiaohongshuCookieConfigured": bool((settings.get("xiaohongshuCookie") or "").strip()),
+                            "instagramCookieConfigured": bool((settings.get("instagramCookie") or "").strip()),
                         },
                         "downloadDir": settings["downloadDir"],
                     }
@@ -358,7 +403,7 @@ def make_handler(ctx: AppContext):
             if path == "/api/v1/parse":
                 raw_input = str(body.get("input") or body.get("url") or "").strip()
                 if not raw_input:
-                    self._send_error_json("请输入抖音、B 站或小红书链接、分享口令或 BV 号", 400, "EMPTY_INPUT")
+                    self._send_error_json("请输入抖音、B 站、小红书或 Instagram 链接、分享口令或 BV 号", 400, "EMPTY_INPUT")
                     return
                 page_raw = body.get("page")
                 page_num = int(page_raw) if str(page_raw or "").isdigit() and int(page_raw) >= 1 else None
@@ -371,6 +416,21 @@ def make_handler(ctx: AppContext):
                     self._send_error_json(str(exc), 502, "PARSE_FAILED")
                 return
 
+            if path == "/api/v1/links/extract":
+                raw_text = str(body.get("input") or "")
+                extracted = extract_mixed_links(raw_text)
+                truncated = len(extracted) > MAX_BATCH_LINKS
+                limited = extracted[:MAX_BATCH_LINKS]
+                self._send_ok(
+                    {
+                        "items": [{"platform": plat, "url": url} for plat, url in limited],
+                        "total": len(extracted),
+                        "truncated": truncated,
+                        "limit": MAX_BATCH_LINKS,
+                    }
+                )
+                return
+
             if path == "/api/v1/parse/batch":
                 raw_urls = body.get("urls")
                 if isinstance(raw_urls, list) and raw_urls:
@@ -378,14 +438,14 @@ def make_handler(ctx: AppContext):
                 else:
                     targets = [u for _, u in extract_mixed_links(str(body.get("input") or ""))]
                 if not targets:
-                    self._send_error_json("未在输入内容中识别到任何抖音、B 站或小红书链接", 400, "EMPTY_INPUT")
+                    self._send_error_json("未在输入内容中识别到任何抖音、B 站、小红书或 Instagram 链接", 400, "EMPTY_INPUT")
                     return
-                if len(targets) > 20:
-                    targets = targets[:20]
+                if len(targets) > MAX_BATCH_LINKS:
+                    targets = targets[:MAX_BATCH_LINKS]
                 results: list[dict[str, Any]] = []
                 for idx, t in enumerate(targets):
                     if idx > 0:
-                        time.sleep(0.35)
+                        time.sleep(0.3)
                     try:
                         parsed_item = ctx.parse_single(t)
                         results.append({"input": t, "ok": True, "data": parsed_item})
@@ -396,6 +456,16 @@ def make_handler(ctx: AppContext):
 
             if path == "/api/v1/downloads":
                 self._handle_create_downloads(body)
+                return
+
+            if path == "/api/v1/tasks/pause-all":
+                paused = ctx.downloader.pause_all()
+                self._send_ok({"paused": paused})
+                return
+
+            if path == "/api/v1/tasks/resume-all":
+                resumed = ctx.downloader.resume_all()
+                self._send_ok({"resumed": resumed})
                 return
 
             if path == "/api/v1/tasks/clear":
@@ -438,6 +508,18 @@ def make_handler(ctx: AppContext):
                 self._send_ok({"opened": ok, "downloadDir": str(dl_dir)})
                 return
 
+            if path == "/api/v1/system/show-window":
+                cb = ctx.on_show_window
+                if callable(cb):
+                    try:
+                        cb()
+                        self._send_ok({"shown": True, "mode": "native"})
+                    except Exception as exc:
+                        self._send_error_json(f"唤起窗口失败：{exc}", 500, "SHOW_FAILED")
+                    return
+                self._send_ok({"shown": False, "mode": "headless"})
+                return
+
             self._send_error_json("接口不存在", 404, "NOT_FOUND")
 
         def do_PUT(self) -> None:
@@ -459,6 +541,10 @@ def make_handler(ctx: AppContext):
                         patch["xiaohongshuCookie"] = ""
                     elif "xiaohongshuCookie" in patch and not str(patch.get("xiaohongshuCookie") or "").strip():
                         patch.pop("xiaohongshuCookie", None)
+                    if patch.get("clearInstagramCookie"):
+                        patch["instagramCookie"] = ""
+                    elif "instagramCookie" in patch and not str(patch.get("instagramCookie") or "").strip():
+                        patch.pop("instagramCookie", None)
                     saved = save_settings(patch)
                     self._send_ok(public_settings(saved))
                 except Exception as exc:
@@ -527,9 +613,10 @@ def make_handler(ctx: AppContext):
             if item.get("mediaType") == "video":
                 streams = item.get("streams") or []
                 if stream_id != "none" and streams:
-                    selected = next((s for s in streams if s["id"] == stream_id), None)
+                    selected = next((s for s in streams if s["id"] == stream_id), None) if stream_id else None
                     if not selected:
-                        selected = streams[0]
+                        # Always prefer the highest lossless master stream by default
+                        selected = next((s for s in streams if s.get("isLossless")), None) or streams[0]
                     created.append(
                         ctx.downloader.enqueue_stream(
                             item, selected, custom_dir=custom_dir, subfolder_by_author=subfolder
@@ -542,6 +629,17 @@ def make_handler(ctx: AppContext):
                 allowed = set(int(i) for i in indices) if isinstance(indices, list) and indices else None
                 for img in images:
                     if allowed is not None and img.get("index") not in allowed:
+                        continue
+                    if img.get("isVideo") and isinstance(img.get("videoStream"), dict):
+                        created.append(
+                            ctx.downloader.enqueue_stream(
+                                item,
+                                img["videoStream"],
+                                custom_dir=custom_dir,
+                                subfolder_by_author=subfolder,
+                                index=int(img.get("index") or 1),
+                            )
+                        )
                         continue
                     chosen_url = img["url"]
                     chosen_ext = img.get("ext") or "jpg"
@@ -689,7 +787,9 @@ def make_handler(ctx: AppContext):
                 req_headers["Range"] = rng
 
             settings = load_settings()
-            proxy = settings.get("proxyUrl") or None
+            host = (urlparse(url).hostname or "").lower()
+            is_ig_host = any(host == suf.lstrip(".") or host.endswith(suf) for suf in IG_HOST_SUFFIXES)
+            proxy = resolve_effective_proxy(settings, prefer_system_proxy=is_ig_host)
             try:
                 with httpx.Client(
                     timeout=httpx.Timeout(30.0, connect=10.0),
@@ -758,4 +858,5 @@ def create_server(host: str = "127.0.0.1", port: int = 8765) -> ThreadingHTTPSer
     handler_cls = make_handler(ctx)
     server = ThreadingHTTPServer((host, port), handler_cls)
     server.daemon_threads = True
+    server.app_ctx = ctx  # type: ignore[attr-defined]
     return server

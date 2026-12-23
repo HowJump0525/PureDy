@@ -1,12 +1,26 @@
 # -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
+
+def _filtered_data(pkg: str):
+    out = []
+    for src, dst in collect_data_files(pkg):
+        low = src.lower()
+        if low.endswith((".pdb", ".xml", ".jar")):
+            continue
+        out.append((src, dst))
+    return out
+
+
 datas = [
     ("frontend", "frontend"),
     ("assets", "assets"),
 ]
 datas += collect_data_files("certifi")
 datas += collect_data_files("imageio_ffmpeg")
+datas += _filtered_data("webview")
+datas += _filtered_data("pythonnet")
+datas += _filtered_data("clr_loader")
 
 binaries = []
 
@@ -20,6 +34,17 @@ hiddenimports = [
     "anyio",
     "idna",
     "sqlite3",
+    "webview",
+    "webview.platforms.winforms",
+    "webview.platforms.edgechromium",
+    "pythonnet",
+    "clr",
+    "clr_loader",
+    "clr_loader.ffi",
+    "clr_loader.netfx",
+    "cffi",
+    "bottle",
+    "proxy_tools",
 ]
 hiddenimports += collect_submodules("backend")
 

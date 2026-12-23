@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import threading
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "douyinCookie": "",
     "bilibiliCookie": "",
     "xiaohongshuCookie": "",
+    "instagramCookie": "",
     "useYtDlpFallback": True,
     "verifySha256": False,
     "proxyUrl": "",
@@ -117,8 +119,46 @@ def public_settings(settings: dict[str, Any] | None = None) -> dict[str, Any]:
     s["hasCookie"], s["douyinCookiePreview"] = _mask_cookie(s.get("douyinCookie") or "")
     s["hasBilibiliCookie"], s["bilibiliCookiePreview"] = _mask_cookie(s.get("bilibiliCookie") or "")
     s["hasXhsCookie"], s["xhsCookiePreview"] = _mask_cookie(s.get("xiaohongshuCookie") or "")
+    s["hasInstagramCookie"], s["instagramCookiePreview"] = _mask_cookie(s.get("instagramCookie") or "")
     # Never echo raw cookies back; frontend tracks *CookieConfigured flags.
     s["douyinCookie"] = ""
     s["bilibiliCookie"] = ""
     s["xiaohongshuCookie"] = ""
+    s["instagramCookie"] = ""
     return s
+
+
+def _normalize_proxy_url(raw: str) -> str:
+    val = (raw or "").strip()
+    if not val:
+        return ""
+    if "://" not in val:
+        return f"http://{val}"
+    return val
+
+
+def resolve_effective_proxy(
+    settings: dict[str, Any] | None = None,
+    *,
+    prefer_system_proxy: bool = False,
+) -> str | None:
+    """Resolve explicit proxyUrl, falling back to env/Windows system proxy when requested."""
+    s = settings if settings is not None else load_settings()
+    explicit = _normalize_proxy_url(str(s.get("proxyUrl") or ""))
+    if explicit:
+        return explicit
+    if not prefer_system_proxy:
+        return None
+    for env_key in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+        env_val = _normalize_proxy_url(os.environ.get(env_key) or "")
+        if env_val:
+            return env_val
+    if sys.platform == "win32" and hasattr(urllib.request, "getproxies_registry"):
+        try:
+            reg = urllib.request.getproxies_registry()
+            reg_val = _normalize_proxy_url(str(reg.get("https") or reg.get("http") or ""))
+            if reg_val:
+                return reg_val
+        except Exception:
+            pass
+    return None
