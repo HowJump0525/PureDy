@@ -111,12 +111,66 @@ def _is_allowed_media_url(url: str) -> bool:
     return any(host == suf.lstrip(".") or host.endswith(suf) for suf in ALLOWED_PROXY_SUFFIXES)
 
 
+def _win32_select_in_explorer(resolved: Path) -> bool:
+    """Open Explorer and select a file reliably even with spaces, #, commas, or Unicode."""
+    result = [False]
+
+    def _run_sta() -> None:
+        import ctypes
+        from ctypes import wintypes
+
+        ole32 = ctypes.windll.ole32
+        shell32 = ctypes.windll.shell32
+
+        ole32.CoInitializeEx.argtypes = [wintypes.LPVOID, wintypes.DWORD]
+        ole32.CoInitializeEx.restype = ctypes.c_long
+        ole32.CoUninitialize.argtypes = []
+        ole32.CoUninitialize.restype = None
+
+        shell32.ILCreateFromPathW.argtypes = [wintypes.LPCWSTR]
+        shell32.ILCreateFromPathW.restype = ctypes.c_void_p
+        shell32.ILFree.argtypes = [ctypes.c_void_p]
+        shell32.ILFree.restype = None
+        shell32.SHOpenFolderAndSelectItems.argtypes = [
+            ctypes.c_void_p,
+            wintypes.UINT,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+        ]
+        shell32.SHOpenFolderAndSelectItems.restype = ctypes.c_long
+
+        hr_init = ole32.CoInitializeEx(None, 0x2)  # COINIT_APARTMENTTHREADED
+        co_inited = hr_init in (0, 1)
+        pidl = None
+        try:
+            pidl = shell32.ILCreateFromPathW(str(resolved))
+            if not pidl:
+                return
+            hr = shell32.SHOpenFolderAndSelectItems(pidl, 0, None, 0)
+            result[0] = hr == 0
+        except Exception:
+            result[0] = False
+        finally:
+            if pidl:
+                shell32.ILFree(pidl)
+            if co_inited:
+                ole32.CoUninitialize()
+
+    t = threading.Thread(target=_run_sta, daemon=True)
+    t.start()
+    t.join(timeout=4.0)
+    return result[0]
+
+
 def _reveal_in_explorer(path: Path) -> bool:
     try:
         resolved = path.resolve()
         if sys.platform == "win32":
             if resolved.is_file():
-                subprocess.Popen(["explorer", f"/select,{resolved}"])
+                if _win32_select_in_explorer(resolved):
+                    return True
+                # Fallback: raw command string so /select, stays unquoted while path is quoted
+                subprocess.Popen(f'explorer.exe /select,"{resolved}"')
             elif resolved.exists():
                 os.startfile(str(resolved))
             elif resolved.parent.exists():
